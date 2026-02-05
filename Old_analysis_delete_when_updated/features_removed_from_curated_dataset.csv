@@ -1,0 +1,13 @@
+feature_removed,reason
+Side_seizure,manually_removed
+Tail_jerk,manually_removed
+Wild_jumping,manually_removed
+Escape,manually_removed
+scratch,manually_removed
+unsupported,manually_removed
+_distance_cm_seg,manually_removed
+bin_avg_(\S+)_distance_cm,manually_removed
+distance_cm$,manually_removed
+aABC_max,zero_variance
+dAC_max,zero_variance
+dB_min,zero_variance
