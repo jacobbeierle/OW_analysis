@@ -16,7 +16,7 @@ options(error = NULL) #helps with error handling in functions checking for direc
 
 #If you are not using an R project, set your working directory
 #working.directory <- "C:\\Users\\beierj\\Desktop\\2025-04-09_NTG_C1-C5_Analysis"
-working.directory <- "C:\\Users\\beierj\\Desktop\\2025-10-29_OW_Pilot_V1-5_WS1-4"
+working.directory <- "C:\\Users\\beierj\\Desktop\\OW_preprint_analysis/"
 
 
 ## Set some pithy project name to be appended to your curated dataset
@@ -31,8 +31,9 @@ project_name <- "OW"
 #Recording these features in a vector makes reporting what was removed easier at the end
 #These strings will be used to filter out cols that contain them, so be specific in your choice of wording
 
-#features.removed.manually <- c("Side_seizure", "Tail_jerk", "Wild_jumping")
-features.removed.manually <- NULL
+features.removed.manually <- c("Side_seizure", "Tail_jerk", "Wild_jumping",
+                               "Escape", "scratch", "unsupported", "_distance_cm_seg", 
+                                "distance_cm$", "bin_avg_(\\S+)_distance_cm")
 
 #Set z-score threshold for outlier screening
 zscore.threshold <- 6
@@ -320,7 +321,7 @@ if(!dir.exists(qc.figs.dir)){
 #Manually remove the features you defined at the top of this script
 if(length(features.removed.manually)){
   data.nextflow <- data.nextflow |> 
-    select(!contains(features.removed.manually))
+    select(!matches(features.removed.manually))
 }
 
 
@@ -362,6 +363,13 @@ if(nrow(features.removed.all)){
 #I also take this moment to adjust the metadata names I do not like
 
 
+data.nextflow <- data.nextflow |> 
+  select(-c(MouseID.y, ExptNumber)) |> 
+  rename(MouseID = MouseID.x) |> 
+  filter(FileName != "048020_B6J_F_49318",
+         FileName != "055456__F_56823",
+         FileName != "055704__F_57071")
+
 ##Provide string of day for analysis
 #data.nextflow$Day <- str_split_i(data.nextflow$NetworkFilename, "/", i=3)
 #data.nextflow$Day <- gsub("D", "", data.nextflow$Day)
@@ -370,9 +378,6 @@ if(nrow(features.removed.all)){
 ##I'm removing doses and days I don't really care about, i.e. 2.5 and 5 mg/kg
 #data.nextflow <- subset(data.nextflow, data.nextflow$Tx!= 5 & data.nextflow$Tx != 2.5)
 #data.nextflow <- subset(data.nextflow, data.nextflow$Day != 21)
-
-##Reorder the factors
-#data.nextflow <- relocate(data.nextflow, NetworkFilename, FileName, MouseID, PenID, ExptNumber, Cohort, Sex = sex, Day, Tx, LL)
 
 ########################################Summary information reporting--------------------------------------------------
 #You can also take this time to report useful information for your analysis
@@ -518,38 +523,6 @@ dev.off()
 
 
 #Preliminary QC figures: outlines from linear model of 2 phenotypes-------------
-
-#Publish figures of linear relationships between 2 variables, with the 5 most distant points labeled
-#see doc in function section for details
-pdf(file.path(qc.figs.dir, "scatter_plot_lm_figs.pdf"), 7,7)
-print(
-  qc_plot_lm_outliers(data.nextflow$distance_traveled,
-                      data.nextflow$bin_avg_55_locomotion_distance_cm,
-                      data.nextflow$network_filename)
-)
-
-print(
-  qc_plot_lm_outliers(data.nextflow$bin_sum_55_jumping_bout_behavior,
-                      data.nextflow$bin_sum_55_escape_bout_behavior,
-                      data.nextflow$network_filename)
-)
-
-print(qc_plot_lm_outliers(data.nextflow$bin_sum_55_freeze_bout_behavior,
-                          data.nextflow$bin_sum_55_freezing_bout_behavior,
-                          data.nextflow$network_filename)
-)
-
-print(qc_plot_lm_outliers(data.nextflow$distance_traveled,
-                          data.nextflow$speed,
-                          data.nextflow$network_filename)
-)
-
-print(qc_plot_lm_outliers(data.nextflow$bin_sum_55_in_periphery_time_secs,
-                          data.nextflow$bin_sum_55_in_corner_time_secs,
-                          data.nextflow$network_filename)
-)
-dev.off()
-
 
 #Preliminary QC figures: checking for outliers using z-score-----
 #Subset datasets and create Network_filename + phenotypes

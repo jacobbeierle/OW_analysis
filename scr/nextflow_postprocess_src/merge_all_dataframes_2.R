@@ -16,7 +16,7 @@ options(error = NULL) #helps with error handling in functions checking for direc
 ##If you are not using an R project, set your working directory
 
 #working.directory <- "C:\\Users\\beierj\\Desktop\\2025-04-09_NTG_C1-C5_Analysis"
-#working.directory <- "C:\\Users\\beierj\\Desktop\\2025-10-29_OW_Pilot_V1-5_WS1-4"
+working.directory <- "C:\\Users\\beierj\\Desktop\\OW_preprint_analysis/"
 
 
 #Create functions--------------------------------------------------------------
@@ -204,7 +204,7 @@ if(length(metadata.qc.check)){
 }
 
 #Merge Metadata
-nextflow_dataset.final <- left_join(metadata, nextflow_dataset.metadata_not_merged)
+nextflow_dataset.final <- left_join(metadata, nextflow_dataset.metadata_not_merged, by = "FileName")
 
 #Publish CSV--------------------------------------------------------------------
 

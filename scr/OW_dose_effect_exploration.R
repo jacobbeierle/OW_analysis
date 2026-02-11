@@ -5,8 +5,8 @@ library(tidyverse)
 library(janitor)
 
 #Load data -----
-setwd("C:\\Users\\beierj\\Desktop\\2025-10-29_OW_Pilot_V1-5_WS1-4")
-data.nextflow <-  read_csv("OW_final_nextflow_dataset_no_manual_curration.csv")
+setwd("C:\\Users\\beierj\\Desktop\\OW_preprint_analysis/")
+data.nextflow <-  read_csv("OW_final_nextflow_dataset.csv")
 data.nextflow <- clean_names(data.nextflow)
 
 data.nextflow$tx <- factor(data.nextflow$tx, 
@@ -44,7 +44,7 @@ data.nextflow <- data.nextflow |>
 
 
 
-outFileNamePDF <- file.path("OW_phenotypes_dose_strain.pdf") 
+outFileNamePDF <- file.path("figs/OW_phenotypes_dose_strain.pdf") 
 pdf(outFileNamePDF, 8, 8)
 
 #Jumping across all groups
@@ -122,23 +122,7 @@ p1 <- ggplot(data.nextflow, aes(x = strain, y = bin_sum_30_grooming_time_secs, g
   OW_theme()
 print(p1)
 
-#Grooming
-p1 <- ggplot(data.nextflow, aes(x = strain, y = bin_sum_30_rearing_unsupported_bout_behavior, group = strain, fill = strain)) +
-  stat_summary(geom = "col")+
-  stat_summary(geom = "errorbar") +
-  geom_jitter(height = 0, width = 0.3, alpha = .3) +
-  facet_wrap(vars(tx)) +
-  OW_theme()
-print(p1)
-
-p1 <- ggplot(data.nextflow, aes(x = strain, y = bin_sum_30_rearing_unsupported_time_secs, group = strain, fill = strain)) +
-  stat_summary(geom = "col")+
-  stat_summary(geom = "errorbar") +
-  geom_jitter(height = 0, width = 0.3, alpha = .3) +
-  facet_wrap(vars(tx)) +
-  OW_theme()
-print(p1)
-
+#Supported Rearing
 p1 <- ggplot(data.nextflow, aes(x = strain, y = bin_sum_30_rearing_supported_bout_behavior, group = strain, fill = strain)) +
   stat_summary(geom = "col")+
   stat_summary(geom = "errorbar") +
@@ -152,24 +136,6 @@ p1 <- ggplot(data.nextflow, aes(x = strain, y = bin_sum_30_rearing_supported_tim
   stat_summary(geom = "errorbar") +
   geom_jitter(height = 0, width = 0.3, alpha = .3) +
   facet_wrap(vars(tx)) +
-  OW_theme()
-print(p1)
-
-p1 <- ggplot(data.nextflow, aes(x = strain, y = bin_sum_30_rearing_supported_bout_behavior + bin_sum_30_rearing_unsupported_bout_behavior, group = strain, fill = strain)) +
-  stat_summary(geom = "col")+
-  stat_summary(geom = "errorbar") +
-  geom_jitter(height = 0, width = 0.3, alpha = .3) +
-  facet_wrap(vars(tx)) +
-  labs(y = "All rearing bouts") +
-  OW_theme()
-print(p1)
-
-p1 <- ggplot(data.nextflow, aes(x = strain, y = bin_sum_30_rearing_supported_time_secs + bin_sum_30_rearing_unsupported_time_secs, group = strain, fill = strain)) +
-  stat_summary(geom = "col")+
-  stat_summary(geom = "errorbar") +
-  geom_jitter(height = 0, width = 0.3, alpha = .3) +
-  facet_wrap(vars(tx)) +
-  labs(y = "All rearing time") +
   OW_theme()
 print(p1)
 
@@ -201,7 +167,6 @@ p1 <- data.nextflow|>
     regex = "bin_sum_(\\d+)_([a-z]+)_bout_behavior",
     convert = TRUE
   ) |> 
-  filter(bin_size <= 60) |> 
   ggplot(aes(x = bin_size, y = count, group = strain, colour = strain)) +
   stat_summary(geom = "line") +
   stat_summary(geom = "point") +
@@ -229,7 +194,6 @@ p1 <- data.nextflow|>
     regex = "bin_sum_(\\d+)_([a-z]+)_bout_behavior",
     convert = TRUE
   ) |> 
-  filter(bin_size <= 60) |> 
   ggplot(aes(x = bin_size, y = count, group = strain, colour = strain)) +
   stat_summary(geom = "line") +
   stat_summary(geom = "point") +
@@ -257,38 +221,12 @@ p1 <- data.nextflow|>
     regex = "bin_sum_(\\d+)_([a-z]+)_bout_behavior",
     convert = TRUE
   ) |> 
-  filter(bin_size <= 60) |> 
   ggplot(aes(x = bin_size, y = count, group = strain, colour = strain)) +
   stat_summary(geom = "line") +
   stat_summary(geom = "point") +
   stat_summary(geom = "ribbon", aes(fill = strain), alpha = 0.3) +
   facet_wrap(vars(tx)) +
   labs(y = "strech attend bouts")+
-  OW_theme()
-print(p1)
-
-p1 <- data.nextflow|> 
-  select(contains(c("tx", "strain", "rearing_unsupported"))) |> 
-  select(contains(c("tx", "strain", "bout_"))) |> 
-  select(contains(c("tx", "strain", "sum"))) |> 
-  pivot_longer(
-    cols = starts_with("bin_sum_"),
-    names_to = "bin_behavior",
-    values_to = "count"
-  ) %>%
-  extract(
-    bin_behavior,
-    into = c("bin_size", "behavior"),
-    regex = "bin_sum_(\\d+)_(\\S+)_bout_behavior",
-    convert = TRUE
-  ) |> 
-  filter(bin_size <= 60) |> 
-  ggplot(aes(x = bin_size, y = count, group = strain, colour = strain)) +
-  stat_summary(geom = "line") +
-  stat_summary(geom = "point") +
-  stat_summary(geom = "ribbon", aes(fill = strain), alpha = 0.3) +
-  facet_wrap(vars(tx)) +
-  labs(y = "unsupported rearing bouts")+
   OW_theme()
 print(p1)
 
@@ -307,7 +245,6 @@ p1 <- data.nextflow|>
     regex = "bin_sum_(\\d+)_(\\S+)_bout_behavior",
     convert = TRUE
   ) |> 
-  filter(bin_size <= 60) |> 
   ggplot(aes(x = bin_size, y = count, group = strain, colour = strain)) +
   stat_summary(geom = "line") +
   stat_summary(geom = "point") +
