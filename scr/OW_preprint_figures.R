@@ -2,8 +2,11 @@
 
 #Load libraries and functions----
 library(tidyverse)
+library(gtable)
+library(grid)
 library(janitor)
 library(roxygen2)
+library(mixOmics)
 
 #Jake's functions for OW project
 source("scr/OW_preprint_functions.R")
@@ -12,6 +15,11 @@ source("scr/OW_preprint_functions.R")
 
 #Set maximum % missing data and minimum number of not NA values for NA filtering
 na.filtering.thresholds <- c(50, 3)
+
+#Set dimensions for figures
+sPCA.width <- 3
+sPCA.height <- 3
+LDA.fig.dims <- c(3, 4)
 
 
 #Set working directory, import, and clead data----
@@ -28,12 +36,12 @@ data.nextflow.raw$tx[grep("aseline", data.nextflow.raw$network_filename)] <- "Na
 data.nextflow.raw <- data.nextflow.raw %>% 
   filter(tx == "Naive" | tx == "10-50_1/day") %>% 
   filter(strain != "C3H/HeJ") %>% 
-  select(!x0:x149) %>% 
-  select(!c(ll, inter_inj, file_name, pen_id, cohort))
+  dplyr::select(!x0:x149) %>% 
+  dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))
 
 #Create a summary table of the number of mice with only baseline, only withdrawal, or both observations----
 strain_category_summary <- data.nextflow.raw %>%
-  select(mouse_id, strain, tx) %>%
+  dplyr::select(mouse_id, strain, tx) %>%
   distinct() %>%
   group_by(mouse_id, strain) %>%
   summarise(
@@ -54,15 +62,15 @@ strain_category_summary <- data.nextflow.raw %>%
   pivot_wider(names_from = category, 
               values_from = n_mice, 
               values_fill = 0) %>%
-  select(strain, `Naive only`, Both, `Withdrawal only`, everything()) %>%
+  dplyr::select(strain, `Naive only`, Both, `Withdrawal only`, everything()) %>%
   arrange(strain) %>%
-  mutate(Total = rowSums(select(., -strain))) %>%
+  mutate(Total = rowSums(dplyr::select(., -strain))) %>%
   bind_rows(
     summarise(., across(where(is.numeric), sum),
               strain = "Total")
   )
   
-write_csv(strain_category_summary, "figs/preprint_figures/treatment_summary.csv")
+write_csv(strain_category_summary, "results/preprint_figures/treatment_summary.csv")
 
 #Create a venn diagram
 # Create lists of mouse_ids
@@ -91,10 +99,10 @@ venn.plot <- venn.diagram(
   cat.dist = c(0.05, 0.05)
 )
 
-pdf("figs/preprint_figures/tx_venn.pdf")
+pdf("results/preprint_figures/tx_venn.pdf")
 grid.draw(venn.plot)
 dev.off()
-#All Mice: Preparing data frames----
+#All Mice: Generating sPCA and LDA figures----
 #   Removing features with too many NAs
 #   Imputing missing data
 #   Imputing missing mice (i.e. missing Naive or Withdrawal observations)
@@ -105,33 +113,100 @@ na_summary.all_strains <- make_na_summary(data.nextflow.raw, by_strain = TRUE) %
 
 #Remove features that did not pass NA thresholds for appropriate imputation
 data.nextflow.all <- data.nextflow.raw %>% 
-  select(-c(na_summary.all_strains$feature))
+  dplyr::select(-c(na_summary.all_strains$feature))
 
 #Median impute by strain and tx
 data.nextflow.all_imputed <- median_imputation_by_strain_and_tx(data.nextflow.all)
+write.csv(data.nextflow.all_imputed, "results/all_mice_imputed.csv", row.names = FALSE)
 
 #Complete missing BL data, then median impute by strain and tx
 data.nextflow.all_completed_imputed <- complete_and_impute(data.nextflow.all, "mouse_id", "tx",
                                                            group_cols = c("strain", "tx"), 
                                                            value_cols = c(6:ncol(data.nextflow.all) ) )
+write.csv(data.nextflow.all_completed_imputed, "results/all_mice_imputed_completed.csv", row.names = FALSE)
+
+#All Mice: create sPCA figures
+sPCA_all_mice <- sPCA_LDA_by_tx(data.nextflow.all_imputed)
+
+#sPCA figures
+fix_panel_size(sPCA_all_mice$fig_sPCA, "results/preprint_figures/sPCA_plots/all_mice_sPCA.pdf", sPCA.width, sPCA.height)
+fix_panel_size(sPCA_all_mice$fig_sPC_explained_var, "results/preprint_figures/sPCA_plots/all_mice_PC_var_explained.pdf")
+fix_panel_size(sPCA_all_mice$fig_sPCA_PC1_loadings, "results/preprint_figures/sPCA_plots/all_mice_PC1_loadings.pdf", width = 80)
+#sPCA tables
+write.csv(sPCA_all_mice$df_sPCA_vals_per_mouse, "results/preprint_figures/sPCA_plots/all_mice_PC_values.csv", row.names = FALSE)
+write.csv(sPCA_all_mice$df_sPCA_feature_loadings_df, "results/preprint_figures/sPCA_plots/all_mice_PC_loadings.csv")
+
+#LDA figures
+fix_panel_size(sPCA_all_mice$fig_tx_LDA, "results/preprint_figures/lda_plots/all_mice_tx_LDA.pdf", sPCA.width, sPCA.height)
+fix_panel_size(sPCA_all_mice$fig_tx_LDA_LD1_loadings, "results/preprint_figures/lda_plots/all_mice_tx_LD1_loadings.pdf", width = 20)
+#LDA tables
+write.csv(sPCA_all_mice$df_tx_LDA_val_per_mouse, "results/preprint_figures/lda_plots/all_mice_LD_values.csv")
+write.csv(sPCA_all_mice$df_tx_LDA_loadings, "results/preprint_figures/lda_plots/all_mice_LD_loadings.csv")
 
 
-#All Mice: Preparing data frames----
+#Strain specific: Generating sPCA and LDA figures----
+#   Subest data frame for each strain, then...
+#     Remove features with too many NAs
+#     Impute missing data
+#     Impute missing mice (i.e. missing Naive or Withdrawal observations)
 
-#Remove features with zero variance
-no_var_cols <- identify_constant_cols(data.nextflow.all_imputed %>% filter(strain == "A/J"))
+strains <- unique(data.nextflow.raw$strain)
 
-if(!is.null(no_var_cols)){
-  data.nextflow.all_imputed <- data.nextflow.all_imputed %>% select(!c(no_var_cols$feature))
+for(i in 1:length(unique(strains))){
+  strain_name <- strains[i]
+  clean_strain <- gsub("/", "", strain_name)
+  
+  # Summarize NA count and percent by strain for each column
+  na_summary.strain_specific <- data.nextflow.raw %>% 
+    filter(strain == strain_name) %>% 
+    make_na_summary() %>% 
+    filter_na_summary(na.filtering.thresholds)
+  
+  #Remove features that did not pass NA thresholds for appropriate imputation
+  data.nextflow.strain_specific <- data.nextflow.raw %>% 
+    filter(strain == strain_name) %>% 
+    dplyr::select(-c(na_summary.strain_specific$feature))
+  
+  #Median impute by strain and tx
+  data.nextflow.strain_specific_imputed <- median_imputation_by_strain_and_tx(data.nextflow.strain_specific)
+  write.csv(data.nextflow.strain_specific_imputed, paste0("results/", clean_strain, "_imputed.csv"), row.names = FALSE)
+  
+  #Complete missing BL data, then median impute by strain and tx
+  data.nextflow.strain_specific_completed_imputed <- complete_and_impute(data.nextflow.strain_specific, "mouse_id", "tx",
+                                                             group_cols = c("tx"), 
+                                                             value_cols = c(6:ncol(data.nextflow.all) ) )
+  write.csv(data.nextflow.all_completed_imputed, paste0("results/", clean_strain, "_imputed_completed.csv"), row.names = FALSE)
+  
+  #All Mice: Preparing data frames----
+  if(strain_name == "SWR/J"){
+    sPCA_strain_specific <- sPCA_LDA_by_tx(data.nextflow.strain_specific_imputed, sPCA_ncomp = 8)
+  } else{sPCA_strain_specific <- sPCA_LDA_by_tx(data.nextflow.strain_specific_imputed, sPCA_ncomp = 10)}
+  
+  #sPCA figures
+  fix_panel_size(sPCA_strain_specific$fig_sPCA, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_sPCA.pdf"), sPCA.width, sPCA.height)
+  fix_panel_size(sPCA_strain_specific$fig_sPC_explained_var, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC_var_explained.pdf"))
+  fix_panel_size(sPCA_strain_specific$fig_sPCA_PC1_loadings, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC1_loadings.pdf"), width = 80)
+  #sPCA tables
+  write.csv(sPCA_strain_specific$df_sPCA_vals_per_mouse, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC_values.csv"), row.names = FALSE)
+  write.csv(sPCA_strain_specific$df_sPCA_feature_loadings_df, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC_loadings.csv"))
+  
+  #LDA figures
+  fix_panel_size(sPCA_strain_specific$fig_tx_LDA, paste0("results/preprint_figures/lda_plots/", clean_strain, "_tx_LDA.pdf"), sPCA.width, sPCA.height)
+  fix_panel_size(sPCA_strain_specific$fig_tx_LDA_LD1_loadings, paste0("results/preprint_figures/lda_plots/", clean_strain, "_tx_LD1_loadings.pdf"), width = 20)
+  write.csv(sPCA_strain_specific$df_tx_LDA_val_per_mouse, paste0("results/preprint_figures/lda_plots/", clean_strain, "_LD_values.csv"))
+  write.csv(sPCA_strain_specific$df_tx_LDA_loadings, paste0("results/preprint_figures/lda_plots/", clean_strain, "_LD_loadings.csv"))
+  
 }
 
-#Zscore transform
 
 
 
-#sPCA
 
-#LDA
+
+
+
+
+
 
 
 

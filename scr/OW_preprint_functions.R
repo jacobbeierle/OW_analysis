@@ -1,8 +1,63 @@
 
+# Color palettes for withdrawal groups
+
+#Pallet for withdrawal vs baseline figures
+withdrawal_colors <- c(
+  "Naive" = "#2C5F8D",      # Deep blue
+  "10-50_1/day" = "#C84630"   # Deep red
+)
 
 
 
+# Main theme function for sPCA/LDA plots----
+theme_sPCA_LDA <- function(base_size = 11, base_family = "") {
+  theme_minimal(base_size = base_size, base_family = base_family) +
+    theme(
+      # Remove legend
+      legend.position = "none",
+      
+      # Panel styling - clean and minimal
+      panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(),
+      panel.background = element_rect(fill = "white", color = NA),
+      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+      
+      # Axis styling - no ticks
+      axis.line = element_blank(),
+      axis.ticks = element_blank(),
+      axis.text = element_text(color = "black", size = rel(0.9)),
+      axis.title = element_text(color = "black", size = rel(1.0), face = "bold"),
+      
+      # Plot styling
+      plot.background = element_rect(fill = "white", color = NA),
+      plot.title = element_text(face = "bold", size = rel(1.2), hjust = 0.5),
+      plot.margin = margin(10, 10, 10, 10)
+    )
+}
 
+
+#Function to fix panel heights when exporting pdfs----
+
+fix_panel_size <- function(plot_object, filename, width = 3, height = 2.5) {
+  
+  h = unit(height, "in")
+  w = unit(width, "in")
+  
+  g <- ggplotGrob(plot_object)
+  # Find the panel
+  panel_idx <- g$layout[g$layout$name == "panel", ]
+  # Set fixed dimensions
+  g$widths[panel_idx$l] <- w
+  g$heights[panel_idx$t] <- h
+  width <- convertWidth(sum(g$widths), "in", valueOnly = TRUE)
+  height <- convertHeight(sum(g$heights), "in", valueOnly = TRUE)
+  
+  # Export with exact dimensions
+  pdf(filename, width = width, height = height)
+  grid.draw(g)
+  dev.off()
+  
+}
 
 
 #make_na_summary----
@@ -42,6 +97,9 @@
 #'
 #' @importFrom dplyr group_by summarise across n
 #' @importFrom tidyr pivot_longer
+
+#df <- data.nextflow.raw %>% filter(strain == "A/J")
+
 make_na_summary <- function(df, by_strain = FALSE){
 
   if(by_strain){
@@ -202,7 +260,7 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
   # Get the factor levels associated with each mouse
   
   mouse_factors <- df |>
-    select(all_of(c(id_col, mouse_level_groups))) |>
+    dplyr::select(all_of(c(id_col, mouse_level_groups))) |>
     distinct()
   
   # Get all timepoints that should exist
@@ -215,7 +273,7 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
   # Join back the original data (value columns only)
   df_complete <- complete_skeleton |>
     left_join(
-      df |> select(all_of(c(id_col, time_col, value_cols))),
+      df |> dplyr::select(all_of(c(id_col, time_col, value_cols))),
       by = c(id_col, time_col)
     )
   
@@ -231,15 +289,18 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 
 #Lets start the sPCA functions baybee!----
 
-#Identify constant and near-constant columns----
+#Identify constant and near-constant columns in numeric cols----
 #' Identify constant and near-constant columns
 #' 
-#' @param df A data frame (must contain an 'network_filename' column)
+#' @param df A data frame
 #' @return A data frame with columns: column, network_filename, outlier_value
 identify_constant_cols <- function(df) {
   
   results <- lapply(names(df), function(col_name) {
     x <- df[[col_name]]
+    
+    # Skip non-numeric columns
+    if (!is.numeric(x)) return(NULL)
     
     # Count occurrences of each unique value (excluding NA)
     tbl <- table(x, useNA = "no")
@@ -249,19 +310,16 @@ identify_constant_cols <- function(df) {
     if (n_unique <= 1) {
       return(data.frame(
         feature = col_name,
-        network_filename = NA_character_,
-        outlier_value = NA_character_
+        outlier_value = NA_real_
       ))
     }
     
     # Single outlier: exactly 2 unique values, one appears only once
     if (n_unique == 2 && min(tbl) == 1) {
-      outlier_val <- names(tbl)[which.min(tbl)]
-      outlier_idx <- which(as.character(x) == outlier_val)
+      outlier_val <- as.numeric(names(tbl)[which.min(tbl)])
       
       return(data.frame(
         feature = col_name,
-        network_filename = as.character(df$network_filename[outlier_idx]),
         outlier_value = outlier_val
       ))
     }
@@ -273,4 +331,115 @@ identify_constant_cols <- function(df) {
   do.call(rbind, Filter(Negate(is.null), results))
 }
 
-#
+
+
+#Entire sPCA/LDA workflow----
+
+sPCA_LDA_by_tx <- function(df, sPCA_ncomp = 15, first_pheno_col = 6){
+  
+  #Remove features with zero variance or one data point with varying value
+  no_var_cols <- identify_constant_cols(df)
+  
+  if(!is.null(no_var_cols)){
+    df <- df %>% dplyr::select(!c(no_var_cols$feature))
+  }
+  
+  #Zscore transform
+  df.zscore <- as.data.frame(sapply(df[first_pheno_col:ncol(df)], function(x) as.vector(scale(x))))
+  
+  #Create the sPCA object with n_comp components
+  pca.results <- mixOmics::spca(df.zscore, ncomp = sPCA_ncomp)
+  
+  #Extract the explained variance of each PC, plot for visualization
+  explained_var <- as.data.frame(pca.results[["prop_expl_var"]]) |> 
+    rownames_to_column(var = "PC") |> 
+    mutate(PC = str_remove(PC, "PC")) |> 
+    mutate(PC = as.numeric(PC)) |> 
+    ggplot(aes(PC, X)) +
+    geom_col()
+  
+  #Make a dataframe with the first 2 principle components to plot
+  dfpc <- pca.results$X %*% pca.results$loadings[[1]] |>
+    bind_cols(df |> dplyr::select(strain, tx, network_filename)) |>
+    mutate(strain = factor(strain),
+           tx = factor(tx))
+  
+  #plot each mouse by the first 2 principle components, colored by tx
+  p1 <- dfpc |>
+    ggplot(aes(x = PC1, y = PC2, group = tx)) +
+    geom_point(size = 1.75, aes(color = tx)) +
+    #stat_ellipse(geom = "polygon", aes(color = tx), alpha = 0) +
+    scale_color_manual(values = withdrawal_colors) +
+    labs(
+      x = paste0("PC1 (", round(pca.results$prop_expl_var$X[1], 2)*100, "%)"),
+      y = paste0("PC2 (", round(pca.results$prop_expl_var$X[2], 2)*100, "%)")
+    ) +
+    theme_sPCA_LDA()
+  
+  
+  #Plot the features loading to each LD
+  df_loadings <- pca.results$loadings[[1]] |> as.data.frame() |>
+    rownames_to_column(var = "Feature")
+  
+  p2 <- df_loadings |>
+    ggplot(aes(x = Feature, y = PC1)) +
+    geom_bar(stat = "identity") +
+    theme_classic(base_size = 12) +
+    labs(x = "Feature", y = "Loading") +
+    theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5))
+  
+  
+  #Generating the LDA from the sparse PCA
+  Y <- df |> pull(tx) |> as.factor()
+  res <- splsda(df.zscore, Y)
+  
+  #Create data frame with LDA loadings
+  dff <- res$X %*% res$loadings[[1]] |>
+    bind_cols(df |> dplyr::select(strain, tx, network_filename)) |>
+    mutate(tx = factor(tx))
+  
+  
+  p3 <- dff |> ggplot(aes(x = comp1, y = comp2)) + 
+    geom_point(size = 1.75, aes(color = tx)) + 
+    #stat_ellipse(geom = "polygon", aes(color = tx), alpha = 0, level = 0.99) + 
+    scale_color_manual(values = withdrawal_colors) +
+    #flabs(x = latex2exp::TeX("$LD_\\1$"), y = latex2exp::TeX("$LD_\\2$")) +
+    labs(x = latex2exp::TeX("$\\textbf{LD}_{\\textbf{1}}$"), 
+         y = latex2exp::TeX("$\\textbf{LD}_{\\textbf{2}}$")) +
+    theme_sPCA_LDA()
+    #theme_minimal(base_size = 12) +  
+    #theme(axis.text.x = element_text(size = 12), axis.text.y = element_text(size = 12), 
+    #      strip.text = element_text(size = 15), axis.title.x = element_text(size = 14), 
+    #      axis.title.y = element_text(size = 14), legend.text = element_text(size=14), 
+    #      legend.title = element_text(size=14)) + 
+    #guides(color = guide_legend(title = "tx"))
+  
+  
+  #Filter and order the LD feature for easier visualization
+  df_loadings <- res$loadings[[1]] |> as.data.frame() |>
+    rownames_to_column(var = "Feature") |>
+    filter(abs(comp1) > 0.05)
+  
+  df_loadings$Feature <- factor(df_loadings$Feature, levels = df_loadings$Feature)
+  
+  
+  df_loadings <- res$loadings[[1]] |> as.data.frame() |> rownames_to_column(var = "Feature") |> filter(abs(comp1) > 0.05)
+  df_loadings$Feature <- factor(df_loadings$Feature, levels = df_loadings$Feature)
+  p4 <- df_loadings |>
+    ggplot(aes(x = Feature, y = comp1)) +
+    geom_bar(stat = "identity", color = 'black') +
+    theme_classic(base_size = 12) +
+    labs(x = "Feature", y = latex2exp::TeX("Loading")) +
+    theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+          axis.title.x = element_text(size = 14),
+          axis.title.y = element_text(size = 14))
+  
+  
+  output.list <- list(explained_var, p2, pca.results[["loadings"]][["X"]], dfpc, p1,
+                           p3, dff, p4, res[["loadings"]][["X"]])
+  
+  names(output.list) <- c("fig_sPC_explained_var", "fig_sPCA_PC1_loadings", "df_sPCA_feature_loadings_df", "df_sPCA_vals_per_mouse", "fig_sPCA",
+                          "fig_tx_LDA", "df_tx_LDA_val_per_mouse", "fig_tx_LDA_LD1_loadings", "df_tx_LDA_loadings")
+
+  return(output.list)
+}
