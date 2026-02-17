@@ -1,12 +1,16 @@
 
 
-#Load libraries and functions----
+#Load libraries, set working directory,and functions----
 library(tidyverse)
 library(gtable)
 library(grid)
 library(janitor)
 library(roxygen2)
 library(mixOmics)
+library(VennDiagram)
+
+#Set working directory
+setwd("C:/Users/beierj/Desktop/OW_preprint_analysis/")
 
 #Jake's functions for OW project
 source("scr/OW_preprint_functions.R")
@@ -19,11 +23,9 @@ na.filtering.thresholds <- c(50, 3)
 #Set dimensions for figures
 sPCA.width <- 3
 sPCA.height <- 3
-LDA.fig.dims <- c(3, 4)
 
+#Import, and clead data----
 
-#Set working directory, import, and clead data----
-setwd("C:/Users/beierj/Desktop/OW_preprint_analysis/")
 
 #Import data and clean Nextflow names
 data.nextflow.raw <- read.csv("OW_final_nextflow_dataset.csv") %>% 
@@ -84,6 +86,9 @@ low_dose_mice <- data.nextflow.raw %>%
   pull(mouse_id) %>%
   unique()
 
+# Suppress VennDiagram log files
+futile.logger::flog.threshold(futile.logger::ERROR, name = "VennDiagramLogger")
+
 # Create Venn diagram
 venn.plot <- venn.diagram(
   x = list(
@@ -125,7 +130,27 @@ data.nextflow.all_completed_imputed <- complete_and_impute(data.nextflow.all, "m
                                                            value_cols = c(6:ncol(data.nextflow.all) ) )
 write.csv(data.nextflow.all_completed_imputed, "results/all_mice_imputed_completed.csv", row.names = FALSE)
 
-#All Mice: create sPCA figures
+#Create data frame with delta values (withdrawal - baseline) from imputed values
+#Separate baseline (Naive) and withdrawal (treatment) observations
+baseline <- data.nextflow.all_completed_imputed %>% 
+  filter(tx == "Naive") %>% 
+  arrange(mouse_id)
+
+withdrawal <- data.nextflow.all_completed_imputed %>% 
+  filter(tx != "Naive") %>% 
+  arrange(mouse_id)
+
+#baseline$mouse_id == withdrawal$mouse_id
+#sum(colnames(baseline) != colnames(withdrawal))
+
+#Merge metadata with subtracted features
+data.nextflow.all_mouse_imputed_completed_deltas <- cbind(withdrawal[c(1:3)], (withdrawal[-c(1:3)] - baseline[-c(1:3)]))
+#Write csv
+write.csv(data.nextflow.all_mouse_imputed_completed_deltas, "results/all_mouse_imputed_completed_deltas.csv", row.names = FALSE)
+
+
+
+#All Mice: create sPCA figures----
 sPCA_all_mice <- sPCA_LDA_by_tx(data.nextflow.all_imputed)
 
 #sPCA figures
