@@ -61,9 +61,45 @@ theme_strain_deltas <- function(base_size = 11, base_family = "") {
       plot.margin = margin(10, 10, 10, 10)
     )
 }
+# Main theme function for Up set plot----
+theme_up_set <- function(base_size = 11, base_family = "") {
+  theme_minimal(base_size = base_size, base_family = base_family) +
+    theme(
+      # Remove legend
+      legend.position = "none",
+      
+      # Panel styling - clean and minimal
+      panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(),
+      panel.background = element_rect(fill = "white", color = NA),
+      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+      
+      # Axis styling
+      axis.line = element_blank(),
+      axis.text.y = element_text(color = "transparent"),
+      axis.text = element_text(color = "black", size = rel(0.9)),
+      #axis.title = element_text(color = "black", size = rel(1.0), face = "bold"),
+      axis.title = element_text(color = "black", size = rel(.8)),
+      axis.title.y = element_text(vjust = -32),
+      
+      # Plot styling
+      plot.background = element_rect(fill = "white", color = NA),
+      plot.title = element_text(face = "bold", size = rel(1.2), hjust = 0.5),
+      plot.margin = margin(10, 10, 10, 10)
+    ) +
+    theme_combmatrix(
+      combmatrix.label.text = element_text(size = 7.5, color = "black"),
+      combmatrix.panel.point.size = 1.75,
+      combmatrix.panel.line.size = .5,
+      combmatrix.panel.striped.fill = c("white", "grey95"),
+      combmatrix.label.height = unit(1, "in")
+    )
+}
+
+
 #Function to fix panel heights when exporting pdfs----
 
-fix_panel_size <- function(plot_object, filename, width = 3, height = 2.5) {
+print_fixed_panel_size <- function(plot_object, filename, width = 3, height = 2.5) {
   
   h = unit(height, "in")
   w = unit(width, "in")

@@ -33,7 +33,7 @@ project_name <- "OW"
 
 features.removed.manually <- c("Side_seizure", "Tail_jerk", "Wild_jumping",
                                "Escape", "scratch", "unsupported", "_distance_cm_seg", 
-                                "distance_cm$", "bin_avg_(\\S+)_distance_cm")
+                                "distance_cm$", "bin_avg_(\\S+)_distance_cm", "freezing")
 
 #Set z-score threshold for outlier screening
 zscore.threshold <- 6

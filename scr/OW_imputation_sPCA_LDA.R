@@ -1,6 +1,6 @@
+#Code written by Jake for Opioid withdrawal analysis
 
-
-#Load libraries, set working directory,and functions----
+#----Load libraries, set working directory,and functions----
 library(tidyverse)
 library(gtable)
 library(grid)
@@ -15,7 +15,7 @@ setwd("C:/Users/beierj/Desktop/OW_preprint_analysis/")
 #Jake's functions for OW project
 source("scr/OW_preprint_functions.R")
 
-#Set variables and directories----
+#----Set variables and directories----
 
 #Set maximum % missing data and minimum number of not NA values for NA filtering
 na.filtering.thresholds <- c(50, 3)
@@ -24,13 +24,10 @@ na.filtering.thresholds <- c(50, 3)
 sPCA.width <- 3
 sPCA.height <- 3
 
-#Import, and clead data----
-
-
+#----Import, and clead data----
 #Import data and clean Nextflow names
 data.nextflow.raw <- read.csv("OW_final_nextflow_dataset.csv") %>% 
   clean_names()
-
 
 #Subset data to just observations for final analysis
 data.nextflow.raw$tx[grep("aseline", data.nextflow.raw$network_filename)] <- "Naive"
@@ -41,7 +38,7 @@ data.nextflow.raw <- data.nextflow.raw %>%
   dplyr::select(!x0:x149) %>% 
   dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))
 
-#Create a summary table of the number of mice with only baseline, only withdrawal, or both observations----
+#----Create a summary table of the number of mice with only baseline, only withdrawal, or both observations----
 strain_category_summary <- data.nextflow.raw %>%
   dplyr::select(mouse_id, strain, tx) %>%
   distinct() %>%
@@ -107,7 +104,7 @@ venn.plot <- venn.diagram(
 pdf("results/preprint_figures/tx_venn.pdf")
 grid.draw(venn.plot)
 dev.off()
-#All Mice: Generating sPCA and LDA figures----
+#----All Mice: Generating sPCA and LDA figures----
 #   Removing features with too many NAs
 #   Imputing missing data
 #   Imputing missing mice (i.e. missing Naive or Withdrawal observations)
@@ -150,7 +147,7 @@ write.csv(data.nextflow.all_mouse_imputed_completed_deltas, "results/all_mouse_i
 
 
 
-#All Mice: create sPCA figures----
+#----All Mice: create sPCA figures----
 sPCA_all_mice <- sPCA_LDA_by_tx(data.nextflow.all_imputed)
 
 #sPCA figures

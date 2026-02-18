@@ -256,7 +256,7 @@ gait.speed_bin_data <- gait.raw |>
 
 #Remove variance measures from speed bins with fewer than 3 strides
 #These do not make statistical sense to report
-gait.speed_bin_data[gait.speed_bin_data$`Stride Count` < 2, colnames(gait.speed_bin_data) %like% "Variance"] <- NA
+gait.speed_bin_data[gait.speed_bin_data$`Stride Count` < 3, colnames(gait.speed_bin_data) %like% "Variance"] <- NA
 
 #"Unmelt" non-duplicated data by speed bin
 gait.speed_bin_data <-  dcast(as.data.table(gait.speed_bin_data),
