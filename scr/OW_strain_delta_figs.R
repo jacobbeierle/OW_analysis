@@ -1,13 +1,11 @@
 
 
 
-
-
-
 #Load libraries, set working directory,and functions----
 library(tidyverse)
 library(gtable)
 library(grid)
+library(RColorBrewer)
 
 #Set working directory
 setwd("C:/Users/beierj/Desktop/OW_preprint_analysis/")
@@ -106,14 +104,102 @@ pdf("results/preprint_figures/strain_deltas/strain_pheno_consistent_pheno_survey
 print(p2)
 dev.off()
 
+#----Find phenos with differing directional effects----
+opposite_wd_features <- select_consistent_features(data.nextflow_delta) %>% 
+  filter(
+    feature != "mouse_id",
+    directional_consistency < .6 & directional_consistency > .4,
+    prop_zero < 0.35
+  ) 
+
+#----Plot figures for strain delta figure----
+
+strain_delta.colors <- brewer.pal(8, "Dark2")
+strain_delta.colors <- c( strain_delta.colors, "#E0E0E0", "#666666")
+
+
+theme_strain_deltas <- function(base_size = 11, base_family = "") {
+  theme_minimal(base_size = base_size, base_family = base_family) +
+    theme(
+      # Remove legend
+      legend.position = "none",
+      
+      # Panel styling - clean and minimal
+      panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(),
+      panel.background = element_rect(fill = "white", color = NA),
+      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+      
+      # Axis styling - no ticks
+      axis.line = element_blank(),
+      axis.ticks = element_blank(),
+      axis.text = element_text(color = "black", size = rel(0.9)),
+      axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, face = "bold"),
+      axis.title = element_text(color = "black", size = rel(1.0), face = "bold"),
+      
+      # Plot styling
+      plot.background = element_rect(fill = "white", color = NA),
+      plot.title = element_text(face = "bold", size = rel(1.2), hjust = 0.5),
+      plot.margin = margin(10, 10, 10, 10)
+    )
+}
+
+plot_delta <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1.5, height = 3){
+  p1 <- df %>% 
+    ggplot(aes(x = .data[[x_axis]], y = .data[[yaxis]], group = .data[["strain"]], fill = .data[["strain"]])) +
+    stat_summary(geom = "col") +
+    geom_jitter(height = 0, width = 0.15, alpha = .3) +
+    stat_summary(geom = "errorbar", width = 0.5) +
+    labs(y = bquote(bold(Delta ~ .(yaxis_lab))),
+         x = NULL) +
+    theme_strain_deltas() +
+    scale_fill_manual(values = strain_delta.colors) +
+    theme(strip.text = element_text(size = rel(1.3), face = "bold"))
+  
+  print_fixed_panel_size(p1, paste0("results/preprint_figures/strain_deltas/", yaxis, ".pdf"),
+                         width = width, height = height)
+  return(p1)
+}
+
+
+
+plot_delta(data.nextflow_delta, "bin_sum_30_freezing_bout_behavior", "Freezing bouts, 30m")
+#plot_delta(data.nextflow_delta, "bin_sum_30_freezing_time_secs", "Freezing time (min), 30m")
+plot_delta(data.nextflow_delta, "bin_sum_30_jumping_bout_behavior", "Jumping bouts, 30m")
+plot_delta(data.nextflow_delta, "bin_sum_60_jumping_bout_behavior", "Jumping bouts, 60m")
+
+#Locomotion
+plot_delta(data.nextflow_delta, "bin_sum_30_locomotion_distance_cm_threshold", "Locomotion, 30m")
+plot_delta(data.nextflow_delta, "bin_sum_60_locomotion_distance_cm_threshold", "Locomotion, 60m")
+plot_delta(data.nextflow_delta, "bin_sum_120_locomotion_distance_cm_threshold", "Locomotion, 120m")
+
+plot_delta(data.nextflow_delta, "bin_sum_30_sap_bout_behavior", "Stretch attend bouts, 30m")
+plot_delta(data.nextflow_delta, "bin_sum_60_sap_bout_behavior", "Stretch attend bouts, 60m")
+
+#rearing
+plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_behavior", "Supported rearing bouts, 30m")
+plot_delta(data.nextflow_delta, "bin_sum_60_rearing_supported_bout_behavior", "Supported rearing bouts, 60m")
+
+plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_time_secs", "Supported rearing time, 30m")
+
+#Step length
+plot_delta(data.nextflow_delta, "step_length_10", "Step length, 10m/s")
+plot_delta(data.nextflow_delta, "step_length_15", "Step length, 15m/s")
+plot_delta(data.nextflow_delta, "step_length_20", "Step length, 20m/s")
+#Step width
+plot_delta(data.nextflow_delta, "step_width_10", "Step width, 10m/s")
+plot_delta(data.nextflow_delta, "step_width_15", "Step width, 15m/s")
+plot_delta(data.nextflow_delta, "step_width_20", "Step width, 20m/s")
+
+
+#corner facing
+plot_delta(data.nextflow_delta, "bin_sum_30_corner_facing_time_secs", "Corner facing (m), 30 min")
+plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (m), 30 min")
 
 
 
 
-
-
-
-
+data.nextflow_delta$bin_sum_30_corner_facing_time_secs
 
 
 

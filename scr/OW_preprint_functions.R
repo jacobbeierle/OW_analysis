@@ -25,8 +25,34 @@ theme_sPCA_LDA <- function(base_size = 11, base_family = "") {
       # Axis styling - no ticks
       axis.line = element_blank(),
       axis.ticks = element_blank(),
-      axis.text = element_text(color = "black", size = rel(0.9)),
-      axis.title = element_text(color = "black", size = rel(1.0), face = "bold"),
+      axis.text = element_text(color = "black", size = rel(1.1)),
+      axis.title = element_text(color = "black", size = rel(1.5), face = "bold"),
+      
+      # Plot styling
+      plot.background = element_rect(fill = "white", color = NA),
+      plot.title = element_text(face = "bold", size = rel(1.2), hjust = 0.5),
+      plot.margin = margin(10, 10, 10, 10)
+    )
+}
+
+# Main theme function for LDA plots----
+theme_LDA <- function(base_size = 11, base_family = "") {
+  theme_minimal(base_size = base_size, base_family = base_family) +
+    theme(
+      # Remove legend
+      legend.position = "none",
+      
+      # Panel styling - clean and minimal
+      panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(),
+      panel.background = element_rect(fill = "white", color = NA),
+      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+      
+      # Axis styling - no ticks
+      axis.line = element_blank(),
+      axis.ticks = element_blank(),
+      axis.text = element_text(color = "black", size = rel(1.2)),
+      axis.title = element_text(color = "black", size = rel(1.8), face = "bold"),
       
       # Plot styling
       plot.background = element_rect(fill = "white", color = NA),
@@ -61,40 +87,7 @@ theme_strain_deltas <- function(base_size = 11, base_family = "") {
       plot.margin = margin(10, 10, 10, 10)
     )
 }
-# Main theme function for Up set plot----
-theme_up_set <- function(base_size = 11, base_family = "") {
-  theme_minimal(base_size = base_size, base_family = base_family) +
-    theme(
-      # Remove legend
-      legend.position = "none",
-      
-      # Panel styling - clean and minimal
-      panel.grid.major = element_blank(),
-      panel.grid.minor = element_blank(),
-      panel.background = element_rect(fill = "white", color = NA),
-      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
-      
-      # Axis styling
-      axis.line = element_blank(),
-      axis.text.y = element_text(color = "transparent"),
-      axis.text = element_text(color = "black", size = rel(0.9)),
-      #axis.title = element_text(color = "black", size = rel(1.0), face = "bold"),
-      axis.title = element_text(color = "black", size = rel(.8)),
-      axis.title.y = element_text(vjust = -32),
-      
-      # Plot styling
-      plot.background = element_rect(fill = "white", color = NA),
-      plot.title = element_text(face = "bold", size = rel(1.2), hjust = 0.5),
-      plot.margin = margin(10, 10, 10, 10)
-    ) +
-    theme_combmatrix(
-      combmatrix.label.text = element_text(size = 7.5, color = "black"),
-      combmatrix.panel.point.size = 1.75,
-      combmatrix.panel.line.size = .5,
-      combmatrix.panel.striped.fill = c("white", "grey95"),
-      combmatrix.label.height = unit(1, "in")
-    )
-}
+
 
 
 #Function to fix panel heights when exporting pdfs----
@@ -428,7 +421,7 @@ sPCA_LDA_by_tx <- function(df, sPCA_ncomp = 15, first_pheno_col = 6){
   #plot each mouse by the first 2 principle components, colored by tx
   p1 <- dfpc |>
     ggplot(aes(x = PC1, y = PC2, group = tx)) +
-    geom_point(size = 1.75, aes(color = tx)) +
+    geom_point(size = 2.5, aes(color = tx)) +
     #stat_ellipse(geom = "polygon", aes(color = tx), alpha = 0) +
     scale_color_manual(values = withdrawal_colors) +
     labs(
@@ -467,7 +460,7 @@ sPCA_LDA_by_tx <- function(df, sPCA_ncomp = 15, first_pheno_col = 6){
     #flabs(x = latex2exp::TeX("$LD_\\1$"), y = latex2exp::TeX("$LD_\\2$")) +
     labs(x = latex2exp::TeX("$\\textbf{LD}_{\\textbf{1}}$"), 
          y = latex2exp::TeX("$\\textbf{LD}_{\\textbf{2}}$")) +
-    theme_sPCA_LDA()
+    theme_LDA()
     #theme_minimal(base_size = 12) +  
     #theme(axis.text.x = element_text(size = 12), axis.text.y = element_text(size = 12), 
     #      strip.text = element_text(size = 15), axis.title.x = element_text(size = 14), 

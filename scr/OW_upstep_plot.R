@@ -52,19 +52,56 @@ upset_df <- LDA_features %>%
   summarise(strains = list(unique(strain)), .groups = 'drop')
 
 
+# Main theme function for Up set plot------
+theme_up_set <- function(base_size = 11, base_family = "") {
+  theme_minimal(base_size = base_size, base_family = base_family) +
+    theme(
+      # Remove legend
+      legend.position = "none",
+      
+      # Panel styling - clean and minimal
+      panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(),
+      panel.background = element_rect(fill = "white", color = NA),
+      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+      
+      # Axis styling
+      axis.line = element_blank(),
+      axis.text.y = element_text(color = "transparent"),
+      axis.text = element_text(color = "black", size = rel(0.9)),
+      #axis.title = element_text(color = "black", size = rel(1.0), face = "bold"),
+      axis.title = element_text(color = "black", size = rel(2)),
+      axis.title.y = element_text(vjust = -15),
+      
+      # Plot styling
+      plot.background = element_rect(fill = "white", color = NA),
+      plot.title = element_text(face = "bold", size = rel(1.2), hjust = 0.5),
+      plot.margin = margin(10, 10, 10, 10)
+    ) +
+    theme_combmatrix(
+      combmatrix.label.text = element_text(size = 12, color = "black"),
+      combmatrix.panel.point.size = 2.5,
+      combmatrix.panel.line.size = .75,
+      combmatrix.panel.striped.fill = c("white", "grey95"),
+      combmatrix.label.height = unit(2, "in")
+    )
+}
+
+#Create Upstep figure ----
+
 upset.fig<- upset_df %>%
   ggplot(aes(x=strains)) +
     geom_bar(aes(fill = after_stat(count))) +
     geom_text(stat = 'count', aes(label = after_stat(count)), 
-              vjust = 1.5, size = 2.75, fontface = "bold") +
-    labs(x= NULL, y = "Unique LDA features") +
-    scale_x_upset(n_intersections = 22) +
+              vjust = -.4, size = 5, fontface = "bold") +
+    labs(x= NULL, y = "LDA features") +
+    scale_x_upset(n_intersections = 23) +
     scale_fill_gradient(low = "pink", high = "#B91C1C", guide = "none") +  # Light pink to dark red
-    scale_y_continuous(limits = c(0, 20.5), breaks = seq(5, 20, 5), expand = c(0.01, 0)) +
+    scale_y_continuous(limits = c(0, 24.5), breaks = seq(5, 20, 5), expand = c(0.01, 0)) +
     theme_up_set()
 #upset.fig
 
-print_fixed_panel_size(upset.fig, "LDA_feat_upset.pdf", height = 2.5, width = 3.5)
+print_fixed_panel_size(upset.fig, "LDA_feat_upset.pdf", height = 2.5, width = 6.6)
 
 
 

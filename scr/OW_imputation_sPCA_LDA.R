@@ -21,8 +21,11 @@ source("scr/OW_preprint_functions.R")
 na.filtering.thresholds <- c(50, 3)
 
 #Set dimensions for figures
-sPCA.width <- 3
-sPCA.height <- 3
+sPCA.width <- 2
+sPCA.height <- 2
+
+LDA.width <- 3
+LDA.height <- 3
 
 #----Import, and clead data----
 #Import data and clean Nextflow names
@@ -151,16 +154,16 @@ write.csv(data.nextflow.all_mouse_imputed_completed_deltas, "results/all_mouse_i
 sPCA_all_mice <- sPCA_LDA_by_tx(data.nextflow.all_imputed)
 
 #sPCA figures
-fix_panel_size(sPCA_all_mice$fig_sPCA, "results/preprint_figures/sPCA_plots/all_mice_sPCA.pdf", sPCA.width, sPCA.height)
-fix_panel_size(sPCA_all_mice$fig_sPC_explained_var, "results/preprint_figures/sPCA_plots/all_mice_PC_var_explained.pdf")
-fix_panel_size(sPCA_all_mice$fig_sPCA_PC1_loadings, "results/preprint_figures/sPCA_plots/all_mice_PC1_loadings.pdf", width = 80)
+print_fixed_panel_size(sPCA_all_mice$fig_sPCA, "results/preprint_figures/sPCA_plots/all_mice_sPCA.pdf", sPCA.width, sPCA.height)
+print_fixed_panel_size(sPCA_all_mice$fig_sPC_explained_var, "results/preprint_figures/sPCA_plots/all_mice_PC_var_explained.pdf")
+print_fixed_panel_size(sPCA_all_mice$fig_sPCA_PC1_loadings, "results/preprint_figures/sPCA_plots/all_mice_PC1_loadings.pdf", width = 80)
 #sPCA tables
 write.csv(sPCA_all_mice$df_sPCA_vals_per_mouse, "results/preprint_figures/sPCA_plots/all_mice_PC_values.csv", row.names = FALSE)
 write.csv(sPCA_all_mice$df_sPCA_feature_loadings_df, "results/preprint_figures/sPCA_plots/all_mice_PC_loadings.csv")
 
 #LDA figures
-fix_panel_size(sPCA_all_mice$fig_tx_LDA, "results/preprint_figures/lda_plots/all_mice_tx_LDA.pdf", sPCA.width, sPCA.height)
-fix_panel_size(sPCA_all_mice$fig_tx_LDA_LD1_loadings, "results/preprint_figures/lda_plots/all_mice_tx_LD1_loadings.pdf", width = 20)
+print_fixed_panel_size(sPCA_all_mice$fig_tx_LDA, "results/preprint_figures/lda_plots/all_mice_tx_LDA.pdf", LDA.width, LDA.height)
+print_fixed_panel_size(sPCA_all_mice$fig_tx_LDA_LD1_loadings, "results/preprint_figures/lda_plots/all_mice_tx_LD1_loadings.pdf", width = 20)
 #LDA tables
 write.csv(sPCA_all_mice$df_tx_LDA_val_per_mouse, "results/preprint_figures/lda_plots/all_mice_LD_values.csv")
 write.csv(sPCA_all_mice$df_tx_LDA_loadings, "results/preprint_figures/lda_plots/all_mice_LD_loadings.csv")
@@ -172,10 +175,13 @@ write.csv(sPCA_all_mice$df_tx_LDA_loadings, "results/preprint_figures/lda_plots/
 #     Impute missing data
 #     Impute missing mice (i.e. missing Naive or Withdrawal observations)
 
-strains <- unique(data.nextflow.raw$strain)
+strains<- data.frame(
+  strains = unique(data.nextflow.raw$strain),
+  ncomp = c(15, 15, 15, 15, 15, 11, 15, 11, 8)
+)
 
 for(i in 1:length(unique(strains))){
-  strain_name <- strains[i]
+  strain_name <- strains$strains[i]
   clean_strain <- gsub("/", "", strain_name)
   
   # Summarize NA count and percent by strain for each column
@@ -200,33 +206,23 @@ for(i in 1:length(unique(strains))){
   write.csv(data.nextflow.all_completed_imputed, paste0("results/", clean_strain, "_imputed_completed.csv"), row.names = FALSE)
   
   #All Mice: Preparing data frames----
-  if(strain_name == "SWR/J"){
-    sPCA_strain_specific <- sPCA_LDA_by_tx(data.nextflow.strain_specific_imputed, sPCA_ncomp = 8)
-  } else{sPCA_strain_specific <- sPCA_LDA_by_tx(data.nextflow.strain_specific_imputed, sPCA_ncomp = 10)}
+  sPCA_strain_specific <- sPCA_LDA_by_tx(data.nextflow.strain_specific_imputed, sPCA_ncomp = strains$ncomp[i])
   
   #sPCA figures
-  fix_panel_size(sPCA_strain_specific$fig_sPCA, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_sPCA.pdf"), sPCA.width, sPCA.height)
-  fix_panel_size(sPCA_strain_specific$fig_sPC_explained_var, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC_var_explained.pdf"))
-  fix_panel_size(sPCA_strain_specific$fig_sPCA_PC1_loadings, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC1_loadings.pdf"), width = 80)
+  print_fixed_panel_size(sPCA_strain_specific$fig_sPCA, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_sPCA.pdf"), sPCA.width, sPCA.height)
+  print_fixed_panel_size(sPCA_strain_specific$fig_sPC_explained_var, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC_var_explained.pdf"))
+  print_fixed_panel_size(sPCA_strain_specific$fig_sPCA_PC1_loadings, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC1_loadings.pdf"), width = 80)
   #sPCA tables
   write.csv(sPCA_strain_specific$df_sPCA_vals_per_mouse, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC_values.csv"), row.names = FALSE)
   write.csv(sPCA_strain_specific$df_sPCA_feature_loadings_df, paste0("results/preprint_figures/sPCA_plots/", clean_strain, "_PC_loadings.csv"))
   
   #LDA figures
-  fix_panel_size(sPCA_strain_specific$fig_tx_LDA, paste0("results/preprint_figures/lda_plots/", clean_strain, "_tx_LDA.pdf"), sPCA.width, sPCA.height)
-  fix_panel_size(sPCA_strain_specific$fig_tx_LDA_LD1_loadings, paste0("results/preprint_figures/lda_plots/", clean_strain, "_tx_LD1_loadings.pdf"), width = 20)
+  print_fixed_panel_size(sPCA_strain_specific$fig_tx_LDA, paste0("results/preprint_figures/lda_plots/", clean_strain, "_tx_LDA.pdf"), sPCA.width, sPCA.height)
+  print_fixed_panel_size(sPCA_strain_specific$fig_tx_LDA_LD1_loadings, paste0("results/preprint_figures/lda_plots/", clean_strain, "_tx_LD1_loadings.pdf"), width = 20)
   write.csv(sPCA_strain_specific$df_tx_LDA_val_per_mouse, paste0("results/preprint_figures/lda_plots/", clean_strain, "_LD_values.csv"))
   write.csv(sPCA_strain_specific$df_tx_LDA_loadings, paste0("results/preprint_figures/lda_plots/", clean_strain, "_LD_loadings.csv"))
   
 }
-
-
-
-
-
-
-
-
 
 
 
