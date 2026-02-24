@@ -115,7 +115,7 @@ opposite_wd_features <- select_consistent_features(data.nextflow_delta) %>%
 #----Plot figures for strain delta figure----
 
 strain_delta.colors <- brewer.pal(8, "Dark2")
-strain_delta.colors <- c( strain_delta.colors, "#E0E0E0", "#666666")
+strain_delta.colors <- c( strain_delta.colors, "#9E9E9E", "#545454")
 
 
 theme_strain_deltas <- function(base_size = 11, base_family = "") {
@@ -133,9 +133,9 @@ theme_strain_deltas <- function(base_size = 11, base_family = "") {
       # Axis styling - no ticks
       axis.line = element_blank(),
       axis.ticks = element_blank(),
-      axis.text = element_text(color = "black", size = rel(0.9)),
-      axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, face = "bold"),
-      axis.title = element_text(color = "black", size = rel(1.0), face = "bold"),
+      axis.text = element_text(color = "black", size = rel(0.7)),
+      axis.text.x = element_blank(),
+      axis.title = element_text(color = "black", size = rel(1.3), face = "bold"),
       
       # Plot styling
       plot.background = element_rect(fill = "white", color = NA),
@@ -144,7 +144,7 @@ theme_strain_deltas <- function(base_size = 11, base_family = "") {
     )
 }
 
-plot_delta <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1.5, height = 3){
+plot_delta <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1.25, height = 2.5){
   p1 <- df %>% 
     ggplot(aes(x = .data[[x_axis]], y = .data[[yaxis]], group = .data[["strain"]], fill = .data[["strain"]])) +
     stat_summary(geom = "col") +
@@ -158,102 +158,46 @@ plot_delta <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1
   
   print_fixed_panel_size(p1, paste0("results/preprint_figures/strain_deltas/", yaxis, ".pdf"),
                          width = width, height = height)
-  return(p1)
+  #return(p1)
 }
+data.nextflow_delta.loco <- data.nextflow_delta %>% 
+  mutate(bin_sum_30_locomotion_distance_cm_threshold = bin_sum_30_locomotion_distance_cm_threshold/100)
 
-
-
-plot_delta(data.nextflow_delta, "bin_sum_30_freezing_bout_behavior", "Freezing bouts, 30m")
-#plot_delta(data.nextflow_delta, "bin_sum_30_freezing_time_secs", "Freezing time (min), 30m")
-plot_delta(data.nextflow_delta, "bin_sum_30_jumping_bout_behavior", "Jumping bouts, 30m")
-plot_delta(data.nextflow_delta, "bin_sum_60_jumping_bout_behavior", "Jumping bouts, 60m")
+#freezing
+#plot_delta(data.nextflow_delta, "bin_sum_30_freezing_bout_behavior", "Freezing bouts")
+plot_delta(data.nextflow_delta, "bin_sum_30_freezing_time_secs", "Freezing time (min)")
+#Jumping
+plot_delta(data.nextflow_delta, "bin_sum_30_jumping_bout_behavior", "Jumping bouts")
+#plot_delta(data.nextflow_delta, "bin_sum_60_jumping_bout_behavior", "Jumping bouts, 60m")
 
 #Locomotion
-plot_delta(data.nextflow_delta, "bin_sum_30_locomotion_distance_cm_threshold", "Locomotion, 30m")
-plot_delta(data.nextflow_delta, "bin_sum_60_locomotion_distance_cm_threshold", "Locomotion, 60m")
-plot_delta(data.nextflow_delta, "bin_sum_120_locomotion_distance_cm_threshold", "Locomotion, 120m")
+plot_delta(data.nextflow_delta.loco, "bin_sum_30_locomotion_distance_cm_threshold", "Locomotion (m)")
+#plot_delta(data.nextflow_delta, "bin_sum_60_locomotion_distance_cm_threshold", "Locomotion, 60m")
+#plot_delta(data.nextflow_delta, "bin_sum_120_locomotion_distance_cm_threshold", "Locomotion, 120m")
 
-plot_delta(data.nextflow_delta, "bin_sum_30_sap_bout_behavior", "Stretch attend bouts, 30m")
-plot_delta(data.nextflow_delta, "bin_sum_60_sap_bout_behavior", "Stretch attend bouts, 60m")
+plot_delta(data.nextflow_delta, "bin_sum_30_sap_bout_behavior", "Stretch attend bouts")
+#plot_delta(data.nextflow_delta, "bin_sum_60_sap_bout_behavior", "Stretch attend bouts, 60m")
 
 #rearing
-plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_behavior", "Supported rearing bouts, 30m")
-plot_delta(data.nextflow_delta, "bin_sum_60_rearing_supported_bout_behavior", "Supported rearing bouts, 60m")
+plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_behavior", "Supported rearing bouts")
+#plot_delta(data.nextflow_delta, "bin_sum_60_rearing_supported_bout_behavior", "Supported rearing bouts, 60m")
 
-plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_time_secs", "Supported rearing time, 30m")
+#plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_time_secs", "Supported rearing time")
 
 #Step length
-plot_delta(data.nextflow_delta, "step_length_10", "Step length, 10m/s")
-plot_delta(data.nextflow_delta, "step_length_15", "Step length, 15m/s")
-plot_delta(data.nextflow_delta, "step_length_20", "Step length, 20m/s")
+#plot_delta(data.nextflow_delta, "step_length_10", "Step length, 10m/s")
+#plot_delta(data.nextflow_delta, "step_length_15", "Step length, 15m/s")
+#plot_delta(data.nextflow_delta, "step_length_20", "Step length, 20m/s")
 #Step width
-plot_delta(data.nextflow_delta, "step_width_10", "Step width, 10m/s")
-plot_delta(data.nextflow_delta, "step_width_15", "Step width, 15m/s")
-plot_delta(data.nextflow_delta, "step_width_20", "Step width, 20m/s")
+#plot_delta(data.nextflow_delta, "step_width_10", "Step width, 10m/s")
+#plot_delta(data.nextflow_delta, "step_width_15", "Step width, 15m/s")
+#plot_delta(data.nextflow_delta, "step_width_20", "Step width, 20m/s")
 
 
 #corner facing
-plot_delta(data.nextflow_delta, "bin_sum_30_corner_facing_time_secs", "Corner facing (m), 30 min")
-plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (m), 30 min")
+#plot_delta(data.nextflow_delta, "bin_sum_30_corner_facing_time_secs", "Corner facing (m), 30 min")
+plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (m)")
 
 
 
 
-data.nextflow_delta$bin_sum_30_corner_facing_time_secs
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#temp sandbox------------------
-#Plot as separate figs
-pdf("results/preprint_figures/strain_deltas/strain_pheno_survey.pdf", 
-    width = strain_delta_fig.width, height = strain_delta_fig.height)
-
-for(i in 1:nrow(strain_avg_deltas)){
-  feature_to_plot <- strain_avg_deltas$feature[i]
-  
-  p1 <- data.nextflow_delta %>%  
-    dplyr::select(strain, strain_avg_deltas$feature[i]) %>% 
-    rename(feature = strain_avg_deltas$feature[i]) %>% 
-    ggplot(aes(x = strain, y = feature, group = strain, fill = strain)) +
-      stat_summary(geom = "col") +
-      geom_jitter(height = 0, width = 0.3, alpha = .3) +
-      stat_summary(geom = "errorbar") +
-      labs(y = paste(strain_avg_deltas$feature[i]), 
-           x = NULL) +
-      theme_strain_deltas()
-  
-  print(p1)
-}
-
-dev.off()
-  
-  
-data.nextflow_delta %>% 
-  ggplot(aes(x = strain, y = bin_sum_30_freeze_bout_behavior, group = strain, fill = strain)) +
-  stat_summary(geom = "col") +
-  geom_jitter(height = 0, width = 0.3, alpha = .3) +
-  stat_summary(geom = "errorbar") +
-  labs(x = NULL) +
-  theme_strain_deltas()
-  
-data.nextflow_delta %>% 
-  ggplot(aes(x = strain, y = bin_sum_30_jumping_bout_behavior, group = strain, fill = strain)) +
-  stat_summary(geom = "col") +
-  geom_jitter(height = 0, width = 0.3, alpha = .3) +
-  stat_summary(geom = "errorbar") +
-  labs(x = NULL) +
-  theme_strain_deltas()
-  
-  
-  

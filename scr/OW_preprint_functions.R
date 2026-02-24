@@ -107,7 +107,7 @@ print_fixed_panel_size <- function(plot_object, filename, width = 3, height = 2.
   height <- convertHeight(sum(g$heights), "in", valueOnly = TRUE)
   
   # Export with exact dimensions
-  pdf(filename, width = width, height = height)
+  pdf(filename, width = width, height = height,  bg = "transparent")
   grid.draw(g)
   dev.off()
   
