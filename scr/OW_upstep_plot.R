@@ -4,22 +4,22 @@ library(gtable)
 library(grid)
 library(ComplexUpset)
 library(ggupset)
-
+library(sPCAjake)
 
 #Set working directory
-setwd("C:/Users/beierj/Desktop/OW_preprint_analysis/results/preprint_figures/lda_plots/")
+setwd("C:/Users/beierj/OneDrive - The Jackson Laboratory/Desktop/OW_preprint_analysis/results/preprint_figures/lda_plots/")
 
 #Jake's functions for OW project
 source("../../../scr/OW_preprint_functions.R")
 
 #----Set values for figures up top----
-n_top_features <- 25
+n_top_features <- 100
 upset_cols <- 20
 #----Import data frames----
-LDA_features <- list.files(pattern = "_LD_loadings.csv") %>% 
+LDA_features <- list.files(pattern = "PC_LD1_feature_importance.csv", recursive = TRUE) %>% 
   read_csv(id = "strain") %>% 
   filter(!str_detect(strain, "noNAs")) %>% 
-  mutate(strain = str_remove(strain, "_LD_loadings.csv"))%>%
+  mutate(strain = str_remove(strain, "_PC_LD1_feature_importance.csv"))%>%
   mutate(
     strain = case_when(
       str_detect(strain, "SWR") ~ "SWR/J",
@@ -31,33 +31,12 @@ LDA_features <- list.files(pattern = "_LD_loadings.csv") %>%
       str_detect(strain, "C57BL6J") ~ "C57BL/6J",
       str_detect(strain, "CASTEiJ") ~ "CAST/EiJ",
       str_detect(strain, "DBA2J") ~ "DBA/2J",
+      str_detect(strain, "high_activity_mice") ~ "High activity",
+      str_detect(strain, "low_activity_mice") ~ "Low activity",
       str_detect(strain, "all_mice") ~ "All mice",
       TRUE ~ NA)
   )
-
 colnames(LDA_features) <- c("strain", "feature", "comp1", "comp2")
-
-LDA_features_noNAs <- list.files(pattern = "_LD_loadings.csv") %>% 
-  read_csv(id = "strain") %>% 
-  filter(str_detect(strain, "noNAs")) %>% 
-  mutate(strain = str_remove(strain, "_noNAs_LD_loadings.csv"))%>%
-  mutate(
-    strain = case_when(
-      str_detect(strain, "SWR") ~ "SWR/J",
-      str_detect(strain, "AJ") ~ "A/J",
-      str_detect(strain, "BALBcJ") ~ "BALBc/J",
-      str_detect(strain, "129S1SvlmJ") ~ "129S1/SvlmJ",
-      str_detect(strain, "AKRJ") ~ "AKR/J",
-      str_detect(strain, "NODShiLtJ") ~ "NOD/ShiLtJ",
-      str_detect(strain, "C57BL6J") ~ "C57BL/6J",
-      str_detect(strain, "CASTEiJ") ~ "CAST/EiJ",
-      str_detect(strain, "DBA2J") ~ "DBA/2J",
-      str_detect(strain, "all_mice") ~ "All mice",
-      TRUE ~ NA)
-  )
-colnames(LDA_features_noNAs) <- c("strain", "feature", "comp1", "comp2")
-
-#LDA_features$strain[LDA_features$strain == "all_mice"]
 
 #----Subset data to reasonable set of features per strain----
 
@@ -72,16 +51,25 @@ upset_df <- LDA_features %>%
   group_by(feature) %>%
   summarise(strains = list(unique(strain)), .groups = 'drop')
 
-upset_df_noNAs <- LDA_features_noNAs %>% 
-  dplyr::select(-comp2) %>% 
-  mutate(abs_comp1 = abs(comp1)) %>% 
-  group_by(strain) %>% 
-  slice_max(abs_comp1, n = n_top_features) %>%
-  mutate(feature = ifelse(comp1 < 0, 
-                          paste0(feature, "_negative"), 
-                          paste0(feature, "_positive"))) %>% 
-  group_by(feature) %>%
-  summarise(strains = list(unique(strain)), .groups = 'drop')
+#some minor qc to make sure the above code works
+sets_data <- upset_df %>%
+  separate_rows(strains, sep = "&") %>%  # Adjust separator if needed
+  mutate(present = 1) %>%
+  pivot_wider(names_from = strains, values_from = present, values_fill = 0) |> 
+  filter(`High activity` == 0 & 
+          `Low activity` == 0 &
+          `All mice` == 0 &
+          `SWR/J`  == 0 &
+          `A/J` == 0 &
+          `BALBc/J` == 1 &
+          `129S1/SvlmJ`  == 0 &
+          `AKR/J` == 0,
+          `NOD/ShiLtJ` == 0 &
+          `C57BL/6J` == 0 &
+          `CAST/EiJ` == 0 &
+          `DBA/2J` == 0)
+
+
 
 
 # Main theme function for Up set plot------
@@ -128,26 +116,60 @@ upset.fig<- upset_df %>%
               vjust = -.4, size = 5, fontface = "bold") +
     labs(x= NULL, y = "LDA features") +
     scale_x_upset(n_intersections = 23) +
+    #scale_x_upset() +
     scale_fill_gradient(low = "pink", high = "#B91C1C", guide = "none") +  # Light pink to dark red
-    scale_y_continuous(limits = c(0, 24.5), breaks = seq(5, 20, 5), expand = c(0.01, 0)) +
+    scale_y_continuous(limits = c(0, 55), breaks = seq(5, 20, 5), expand = c(0.01, 0)) +
     theme_up_set()
-#upset.fig
+upset.fig
 
 print_fixed_panel_size(upset.fig, "LDA_feat_upset.pdf", height = 2.5, width = 6.6)
+
+#----No NA features----
+
+LDA_features_noNAs <- list.files(pattern = "_LD_loadings.csv") %>% 
+  read_csv(id = "strain") %>% 
+  filter(str_detect(strain, "noNAs")) %>% 
+  mutate(strain = str_remove(strain, "_noNAs_LD_loadings.csv"))%>%
+  mutate(
+    strain = case_when(
+      str_detect(strain, "SWR") ~ "SWR/J",
+      str_detect(strain, "AJ") ~ "A/J",
+      str_detect(strain, "BALBcJ") ~ "BALBc/J",
+      str_detect(strain, "129S1SvlmJ") ~ "129S1/SvlmJ",
+      str_detect(strain, "AKRJ") ~ "AKR/J",
+      str_detect(strain, "NODShiLtJ") ~ "NOD/ShiLtJ",
+      str_detect(strain, "C57BL6J") ~ "C57BL/6J",
+      str_detect(strain, "CASTEiJ") ~ "CAST/EiJ",
+      str_detect(strain, "DBA2J") ~ "DBA/2J",
+      str_detect(strain, "all_mice") ~ "All mice"
+    ))
+colnames(LDA_features_noNAs) <- c("strain", "feature", "comp1", "comp2")
+
+
+upset_df_noNAs <- LDA_features_noNAs %>% 
+  dplyr::select(-comp2) %>% 
+  mutate(abs_comp1 = abs(comp1)) %>% 
+  group_by(strain) %>% 
+  slice_max(abs_comp1, n = n_top_features) %>%
+  mutate(feature = ifelse(comp1 < 0, 
+                          paste0(feature, "_negative"), 
+                          paste0(feature, "_positive"))) %>% 
+  group_by(feature) %>%
+  summarise(strains = list(unique(strain)), .groups = 'drop')
 
 
 
 
 upset.fig_noNAs<- upset_df_noNAs %>%
   ggplot(aes(x=strains)) +
-    geom_bar(aes(fill = after_stat(count))) +
-    geom_text(stat = 'count', aes(label = after_stat(count)), 
-              vjust = -.4, size = 5, fontface = "bold") +
-    labs(x= NULL, y = "LDA features") +
-    scale_x_upset(n_intersections = 23) +
-    scale_fill_gradient(low = "pink", high = "#B91C1C", guide = "none") +  # Light pink to dark red
-    scale_y_continuous(limits = c(0, 24.5), breaks = seq(5, 20, 5), expand = c(0.01, 0)) +
-    theme_up_set()
+  geom_bar(aes(fill = after_stat(count))) +
+  geom_text(stat = 'count', aes(label = after_stat(count)), 
+            vjust = -.4, size = 5, fontface = "bold") +
+  labs(x= NULL, y = "LDA features") +
+  scale_x_upset(n_intersections = 23) +
+  scale_fill_gradient(low = "pink", high = "#B91C1C", guide = "none") +  # Light pink to dark red
+  scale_y_continuous(limits = c(0, 24.5), breaks = seq(5, 20, 5), expand = c(0.01, 0)) +
+  theme_up_set()
 #upset.fig
 
 print_fixed_panel_size(upset.fig_noNAs, "LDA_feat_upset_noNAs.pdf", height = 2.5, width = 6.6)

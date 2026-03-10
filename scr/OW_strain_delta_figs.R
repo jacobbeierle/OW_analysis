@@ -1,6 +1,3 @@
-
-
-
 #Load libraries, set working directory,and functions----
 library(tidyverse)
 library(gtable)
@@ -8,7 +5,7 @@ library(grid)
 library(RColorBrewer)
 
 #Set working directory
-setwd("C:/Users/beierj/Desktop/OW_preprint_analysis/")
+setwd("C:/Users/beierj/OneDrive - The Jackson Laboratory/Desktop/OW_preprint_analysis/")
 
 #Jake's functions for OW project
 source("scr/OW_preprint_functions.R")
@@ -196,8 +193,28 @@ plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_behavior", "S
 
 #corner facing
 #plot_delta(data.nextflow_delta, "bin_sum_30_corner_facing_time_secs", "Corner facing (m), 30 min")
-plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (m)")
+plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (sec)")
 
+
+
+#----Statistics for individual measures----
+
+
+
+delta_stats <- function(outcome, factor){
+  model <- lm(outcome ~ factor)
+  if(0.05 < shapiro.test(residuals(model))[["p.value"]]){
+    return(summary(aov(model)))
+  }else{return(kruskal.test(outcome ~ factor))}
+}
+
+#None of these are normally distributed
+delta_stats(data.nextflow_delta$bin_sum_30_jumping_bout_behavior, data.nextflow_delta$strain)
+delta_stats(data.nextflow_delta$bin_sum_30_freezing_time_secs, data.nextflow_delta$strain)
+delta_stats(data.nextflow_delta$bin_sum_30_locomotion_distance_cm_threshold, data.nextflow_delta$strain)
+delta_stats(data.nextflow_delta$bin_sum_30_sap_bout_behavior, data.nextflow_delta$strain)
+delta_stats(data.nextflow_delta$bin_sum_30_wall_facing_time_secs, data.nextflow_delta$strain)
+delta_stats(data.nextflow_delta$bin_sum_30_rearing_supported_bout_behavior, data.nextflow_delta$strain)
 
 
 
