@@ -1,17 +1,3 @@
-#----Color palettes for withdrawal groups----
-
-#Pallet for withdrawal vs baseline figures
-withdrawal_colors <- c(
-  "Naive" = "#2C5F8D",      # Deep blue
-  "10-50_1/day" = "#C84630"   # Deep red
-)
-
-#Strain colors
-strain_delta.colors <- RColorBrewer::brewer.pal(8, "Dark2") |> c("#9E9E9E", "#545454")
-
-#Tx shapes
-tx_shapes <- c("10-50_1/day" = 4, "Naive" = 21)
-
 #----Main theme function for sPCA/LDA plots----
 #' Main theme function for LDA plots
 #'
@@ -46,7 +32,7 @@ theme_sPCA <- function(base_size = 11, base_family = "") {
 #' Helper function for creating appropriate theme for LDA plots
 #'
 #' @export
-theme_LDA <- function(base_size = 11, base_family = "") {
+theme_sPLSDA <- function(base_size = 11, base_family = "") {
   ggplot2::theme_minimal(base_size = base_size, base_family = base_family) +
     ggplot2::theme(
       # Panel styling - clean and minimal
@@ -518,16 +504,6 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #'   shapes. Ignored when `lda_shape_var` is NULL.
 #' @param include_legend Logical. Whether to include legends on all scatter
 #'   plots. Default is FALSE.
-#' @param reference_group Character string specifying the level of
-#'   `contrast_col` that should have a **negative** mean on LD1. After each
-#'   sPLS-DA model is fit, the function checks whether the mean LD1 score for
-#'   `reference_group` is positive; if so, LD1 scores and loadings are negated
-#'   so that the reference group is consistently on the negative side. This
-#'   ensures the sign of LD1 feature loadings has a reproducible biological
-#'   interpretation: positive loadings indicate features elevated in the
-#'   non-reference group relative to the reference. The transformation preserves
-#'   distances, variance explained, and classification boundaries. Set to
-#'   `NULL` to skip sign correction. Default is `"Naive"`.
 #'
 #' @return A named list containing:
 #'
@@ -541,7 +517,6 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #'     \item{df_spca_feature_loadings}{Matrix – Full sparse PCA loading matrix.}
 #'     \item{df_spca_scores}{Data frame – Per-mouse sparse PC scores with metadata.}
 #'     \item{fig_spca_scatter}{ggplot – PC1 vs PC2 scatter.}
-#'     \item{model_sPCA}{mixOmics spca model object.}
 #'   }
 #'
 #'   **sPLS-DA on raw features:**
@@ -550,7 +525,6 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #'     \item{df_splsda_raw_scores}{Data frame – Per-mouse LD scores with metadata.}
 #'     \item{fig_splsda_raw_ld1_loadings}{ggplot – Feature loadings on LD1 (filtered).}
 #'     \item{df_splsda_raw_loadings}{Matrix – Full sPLS-DA loading matrix.}
-#'     \item{model_raw_sLPSDA}{mixOmics splsda model object.}
 #'   }
 #'
 #'   **sPLS-DA on sparse PCs:**
@@ -559,7 +533,6 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #'     \item{fig_spca_lda_loadings}{ggplot – PC loadings on LD1 (filtered).}
 #'     \item{df_spca_lda_feature_importance}{Data frame – Back-projected feature
 #'       importance on LD1, sorted by absolute loading.}
-#'     \item{model_sPLSDA_sPCA}{mixOmics splsda model object.}
 #'   }
 #'
 #' @details
@@ -567,17 +540,10 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #' Expects helper functions `theme_sPCA()`, `theme_LDA()` in the calling
 #' environment.
 #'
-#' **Sign correction:** PLS-DA components have arbitrary sign. When
-#' `reference_group` is non-NULL, LD1 scores and loadings are reflected (both
-#' negated) if the reference group's mean LD1 score is positive. This is
-#' applied independently to both sPLS-DA models (raw features and sPCA-based)
-#' after scores are computed but before figures and loading data frames are
-#' constructed, so all downstream outputs are consistent.
-#'
 #' @examples
 #' \dontrun{
 #' # Discrete color: strain (factor) with manual palette
-#' results <- sPCA_LDA_by_group(
+#' results <- sPCA_LDA_by_tx(
 #'   my_data,
 #'   obs_id_col = "network_filename", contrast_col = "tx",
 #'   spca_color_var = "strain", spca_shape_var = "tx",
@@ -586,7 +552,7 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #' )
 #'
 #' # Continuous color: body_weight (numeric) with gradient
-#' results <- sPCA_LDA_by_group(
+#' results <- sPCA_LDA_by_tx(
 #'   my_data,
 #'   obs_id_col = "mouse_id", contrast_col = "tx",
 #'   spca_color_var = "body_weight",
@@ -594,17 +560,18 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #'   lda_color_var = "tx"
 #' )
 #'
-#' # Skip sign correction
-#' results <- sPCA_LDA_by_group(
+#' # Continuous color with low/high gradient
+#' results <- sPCA_LDA_by_tx(
 #'   my_data,
 #'   obs_id_col = "mouse_id", contrast_col = "tx",
-#'   lda_color_var = "tx",
-#'   reference_group = NULL
+#'   spca_color_var = "age_weeks",
+#'   spca_color_palette = list(low = "blue", high = "red"),
+#'   lda_color_var = "tx"
 #' )
 #' }
 #'
 #' @export
-sPCA_LDA_by_group <- function(df,
+sPCA_sPLSDA_by_group <- function(df,
                               obs_id_col,
                               contrast_col,
                               other_metadata     = NULL,
@@ -616,12 +583,11 @@ sPCA_LDA_by_group <- function(df,
                               spca_shape_var     = NULL,
                               spca_color_palette = NULL,
                               spca_shape_values  = NULL,
-                              lda_color_var      = NULL,
-                              lda_shape_var      = NULL,
-                              lda_color_palette  = NULL,
-                              lda_shape_values   = NULL,
-                              include_legend     = FALSE,
-                              reference_group    = "Naive") {
+                              sPLSDA_color_var      = NULL,
+                              sPLSDA_shape_var      = NULL,
+                              sPLSDA_color_palette  = NULL,
+                              sPLSDA_shape_values   = NULL,
+                              include_legend     = FALSE) {
   
   # ---------------------------------------------------------------------------
   # Helper: apply the appropriate color scale based on continuous vs discrete
@@ -734,16 +700,6 @@ sPCA_LDA_by_group <- function(df,
   zscored_features <- as.data.frame(sapply(feature_matrix, function(x) as.vector(scale(x))))
   treatment_labels <- df |> dplyr::pull(!!rlang::sym(contrast_col)) |> as.factor()
   
-  # Validate reference_group if provided
-  if (!is.null(reference_group)) {
-    if (!reference_group %in% levels(treatment_labels)) {
-      warning("reference_group '", reference_group, "' not found in contrast_col '",
-              contrast_col, "'. Skipping LD1 sign correction. Available levels: ",
-              paste(levels(treatment_labels), collapse = ", "), ".")
-      reference_group <- NULL
-    }
-  }
-  
   # Assemble the set of metadata columns to retain in score data frames:
   # always obs_id_col + contrast_col, plus any non-NULL aesthetic mapping columns.
   # c() silently drops NULLs, and unique() prevents duplicates when the same
@@ -751,7 +707,7 @@ sPCA_LDA_by_group <- function(df,
   metadata_cols <- unique(c(
     obs_id_col, contrast_col,
     spca_color_var, spca_shape_var,
-    lda_color_var,  lda_shape_var,
+    sPLSDA_color_var,  sPLSDA_shape_var,
     other_metadata
   ))
   
@@ -842,47 +798,38 @@ sPCA_LDA_by_group <- function(df,
     tibble::rownames_to_column(var = "Feature")
   
   # ---------------------------------------------------------------------------
-  # 2. sPLS-DA on raw z-scored features (direct supervised discrimination)
+  # 2. sPLS-DA on  z-scored features (direct supervised discrimination)
   # ---------------------------------------------------------------------------
-  splsda_raw_model <- mixOmics::splsda(zscored_features, treatment_labels)
+  splsda_model <- mixOmics::splsda(zscored_features, treatment_labels)
   
-  splsda_raw_scores <- (splsda_raw_model$X %*% splsda_raw_model$loadings[[1]]) |>
+  splsda_scores <- (splsda_model$X %*% splsda_model$loadings[[1]]) |>
     dplyr::bind_cols(df |> dplyr::select(dplyr::all_of(metadata_cols))) |>
     dplyr::mutate(dplyr::across(dplyr::all_of(setdiff(metadata_cols, cols_to_not_coerce)),
                                 as.factor))
   
-  # Sign correction: ensure reference_group has negative mean on LD1
-  if (!is.null(reference_group)) {
-    ref_mean_raw <- mean(splsda_raw_scores$comp1[treatment_labels == reference_group])
-    if (ref_mean_raw > 0) {
-      splsda_raw_scores$comp1 <- -splsda_raw_scores$comp1
-      splsda_raw_model$loadings[[1]][, 1] <- -splsda_raw_model$loadings[[1]][, 1]
-    }
-  }
-  
-  fig_splsda_raw_scatter <- build_scatter(
-    plot_df       = splsda_raw_scores,
+  fig_splsda_scatter <- build_scatter(
+    plot_df       = splsda_scores,
     x_col         = "comp1",
     y_col         = "comp2",
     x_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{1}}$"),
     y_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{2}}$"),
-    color_var     = lda_color_var,
-    shape_var     = lda_shape_var,
-    color_palette = lda_color_palette,
-    shape_values  = lda_shape_values,
+    color_var     = sPLSDA_color_var,
+    shape_var     = sPLSDA_shape_var,
+    color_palette = sPLSDA_color_palette,
+    shape_values  = sPLSDA_shape_values,
     point_size    = 2,
-    plot_theme    = theme_LDA(),
+    plot_theme    = theme_sPLSDA(),
     include_legend = include_legend
   )
   
   # LD1 feature loadings (filtered to |loading| > 0.05)
-  splsda_raw_loadings <- splsda_raw_model$loadings[[1]] |>
+  splsda_loadings <- splsda_model$loadings[[1]] |>
     as.data.frame() |>
     tibble::rownames_to_column(var = "Feature") |>
     dplyr::filter(abs(comp1) > 0.05) |>
     dplyr::mutate(Feature = factor(Feature, levels = Feature))
   
-  fig_splsda_raw_ld1_loadings <- splsda_raw_loadings |>
+  fig_splsda_ld1_loadings <- splsda_loadings |>
     ggplot2::ggplot(ggplot2::aes(x = Feature, y = comp1)) +
     ggplot2::geom_bar(stat = "identity", color = "black") +
     ggplot2::theme_classic(base_size = 12) +
@@ -891,76 +838,9 @@ sPCA_LDA_by_group <- function(df,
                    axis.title.x = ggplot2::element_text(size = 14),
                    axis.title.y = ggplot2::element_text(size = 14))
   
-  # ---------------------------------------------------------------------------
-  # 3. sPLS-DA on sparse PC scores (sPCA -> LDA pipeline)
-  # ---------------------------------------------------------------------------
-  
-  # Remove metadata columns appended to spca_scores
-  n_metadata_cols   <- length(metadata_cols)
-  spca_scores_only  <- spca_scores[, 1:(ncol(spca_scores) - n_metadata_cols)]
-  
-  splsda_spca_model <- mixOmics::splsda(spca_scores_only, treatment_labels)
-  
-  splsda_spca_scores <- (splsda_spca_model$X %*% splsda_spca_model$loadings[[1]]) |>
-    dplyr::bind_cols(df |> dplyr::select(dplyr::all_of(metadata_cols))) |>
-    dplyr::mutate(dplyr::across(dplyr::all_of(setdiff(metadata_cols, cols_to_not_coerce)),
-                                as.factor))
-  
-  # Sign correction: ensure reference_group has negative mean on LD1
-  if (!is.null(reference_group)) {
-    ref_mean_spca <- mean(splsda_spca_scores$comp1[treatment_labels == reference_group])
-    if (ref_mean_spca > 0) {
-      splsda_spca_scores$comp1 <- -splsda_spca_scores$comp1
-      splsda_spca_model$loadings[[1]][, 1] <- -splsda_spca_model$loadings[[1]][, 1]
-    }
-  }
-  
-  fig_spca_lda_scatter <- build_scatter(
-    plot_df       = splsda_spca_scores,
-    x_col         = "comp1",
-    y_col         = "comp2",
-    x_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{1}}$"),
-    y_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{2}}$"),
-    color_var     = lda_color_var,
-    shape_var     = lda_shape_var,
-    color_palette = lda_color_palette,
-    shape_values  = lda_shape_values,
-    point_size    = 2,
-    plot_theme    = theme_LDA(),
-    include_legend = include_legend
-  )
-  
-  # LD1 PC-level loadings (filtered to |loading| > 0.05)
-  spca_lda_loadings <- splsda_spca_model$loadings[[1]] |>
-    as.data.frame() |>
-    tibble::rownames_to_column(var = "Feature") |>
-    dplyr::filter(abs(comp1) > 0.05) |>
-    dplyr::mutate(Feature = factor(Feature, levels = Feature))
-  
-  fig_spca_lda_loadings <- spca_lda_loadings |>
-    ggplot2::ggplot(ggplot2::aes(x = Feature, y = comp1)) +
-    ggplot2::geom_bar(stat = "identity", color = "black") +
-    ggplot2::theme_classic(base_size = 12) +
-    ggplot2::labs(x = "Feature", y = "Loading") +
-    ggplot2::theme(axis.text.x  = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5),
-                   axis.title.x = ggplot2::element_text(size = 14),
-                   axis.title.y = ggplot2::element_text(size = 14))
-  
-  # Back-project LD1 loadings through sPCA loadings to get original feature importance
-  # Note: if sign correction was applied above, splsda_spca_model$loadings[[1]][, 1]
-  # is already flipped, so the back-projected importance inherits the corrected sign.
-  ld1_weights_on_pcs  <- as.matrix(splsda_spca_model$loadings$X[, 1])
-  weighted_spca       <- spca_loading_matrix * matrix(rep(t(ld1_weights_on_pcs), nrow(spca_loading_matrix)),
-                                                      nrow = nrow(spca_loading_matrix))
-  feature_importance  <- data.frame(
-    feature     = rownames(spca_loading_matrix),
-    loading     = rowSums(weighted_spca),
-    abs_loading = abs(rowSums(weighted_spca))
-  ) |>
-    dplyr::arrange(dplyr::desc(abs_loading))
   
   # ---------------------------------------------------------------------------
-  # 4. Assemble and return outputs
+  # 3. Assemble and return outputs
   # ---------------------------------------------------------------------------
   output_list <- list(
     # Sparse PCA
@@ -971,17 +851,12 @@ sPCA_LDA_by_group <- function(df,
     df_spca_scores             = as.data.frame(spca_scores),
     fig_spca_scatter           = fig_spca_scatter,
     model_sPCA                 = spca_model,
-    # sPLS-DA on raw features
-    fig_splsda_raw_scatter     = fig_splsda_raw_scatter,
-    df_splsda_raw_scores       = splsda_raw_scores,
-    fig_splsda_raw_ld1_loadings = fig_splsda_raw_ld1_loadings,
-    df_splsda_raw_loadings     = splsda_raw_model$loadings[[1]],
-    model_raw_sLPSDA          = splsda_raw_model,
-    # sPLS-DA on sparse PCs
-    fig_spca_lda_scatter       = fig_spca_lda_scatter,
-    fig_spca_lda_loadings      = fig_spca_lda_loadings,
-    df_spca_lda_feature_importance = feature_importance,
-    model_sPLSDA_sPCA         = splsda_spca_model
+    # sPLS-DA on  features
+    fig_splsda_scatter     = fig_splsda_scatter,
+    df_splsda_scores       = splsda_scores,
+    fig_splsda_ld1_loadings = fig_splsda_ld1_loadings,
+    df_splsda_loadings     = splsda_model$loadings[[1]],
+    model_sPLSDA          = splsda_model
   )
   
   return(output_list)
@@ -990,80 +865,370 @@ sPCA_LDA_by_group <- function(df,
 
 
 #----LOOCV, making confusion matrices----
-loocv <- function(model){
-  perf.result <- perf(
+#' Leave-One-Out Cross-Validation and Confusion Matrix for sPLS-DA
+#'
+#' Runs LOO cross-validation on a fitted `mixOmics::splsda` model using
+#' centroid distance classification on component 1, computes a confusion
+#' matrix, and returns classification performance metrics alongside a
+#' publication-ready confusion matrix heatmap.
+#'
+#' @param model A fitted `mixOmics::splsda` model object.
+#' @param reference_group Character string specifying the level of `model$Y`
+#'   that should be treated as the **positive class** when computing true
+#'   positives, recall, and specificity. Must match one of the levels in
+#'   `model$Y`. Default is `"Naive"`.
+#' @param beta Numeric. The beta parameter for the F-beta score, controlling
+#'   the trade-off between precision and recall. `beta = 1`
+#'   (default) gives the standard F1 score (equal weight). `beta < 1` weights
+#'   precision more heavily; `beta > 1` weights recall more heavily. For
+#'   example, `beta = 2` penalizes false negatives twice as much as false
+#'   positives, which may be appropriate when missing a true positive is more
+#'   costly than a false alarm.
+#'
+#' @return A named list with two elements:
+#'   \describe{
+#'     \item{performance_summary}{Data frame with columns: `accuracy`,
+#'       `recall` (TP rate for `reference_group`), `specificity` (TN rate
+#'       for the non-reference group), `precision` (positive predictive value),
+#'       `f_beta` (F-beta score at the specified `beta`), and `ber` (balanced
+#'       error rate).}
+#'     \item{fig_conf_matrix}{ggplot object showing the confusion matrix as a
+#'       tile heatmap with counts and percentages.}
+#'   }
+#'
+#' @details
+#' Performance metrics are defined relative to `reference_group`:
+#' \describe{
+#'   \item{True Positive (TP)}{Predicted `reference_group`, actually
+#'     `reference_group`.}
+#'   \item{True Negative (TN)}{Predicted non-reference, actually
+#'     non-reference.}
+#'   \item{False Positive (FP)}{Predicted `reference_group`, actually
+#'     non-reference.}
+#'   \item{False Negative (FN)}{Predicted non-reference, actually
+#'     `reference_group`.}
+#' }
+#'
+#' The confusion matrix is constructed from LOO predictions on component 1
+#' using centroid distance (`centroids.dist`).
+#'
+#' The F-beta score is computed as:
+#' \deqn{F_\beta = (1 + \beta^2) \cdot \frac{precision \cdot recall}{(\beta^2 \cdot precision) + recall}}
+#' where recall is TP / (TP + FN) and precision is TP / (TP + FP).
+#'
+#' @examples
+#' \dontrun{
+#' model <- mixOmics::splsda(X, Y)
+#'
+#' # Naive as positive class (default)
+#' results <- loocv(model)
+#'
+#' # Withdrawal group as positive class
+#' results <- loocv(model, reference_group = "10-50_1/day")
+#'
+#' results$performance_summary
+#' results$fig_conf_matrix
+#' }
+#'
+#' @importFrom mixOmics perf
+#' @importFrom dplyr group_by mutate ungroup
+#' @importFrom ggplot2 ggplot aes geom_tile geom_text annotate scale_fill_gradient
+#'   labs theme_minimal theme element_blank element_text coord_equal
+#'
+#' @export
+loocv <- function(model, reference_group, beta = 1) {
+  
+  # Validate reference_group
+  group_levels <- levels(model$Y)
+  if (!reference_group %in% group_levels) {
+    stop("reference_group '", reference_group, "' not found in model$Y. ",
+         "Available levels: ", paste(group_levels, collapse = ", "), ".")
+  }
+  
+  # Identify the non-reference group
+  other_group <- setdiff(group_levels, reference_group)
+  if (length(other_group) != 1) {
+    stop("This function currently supports exactly 2 groups. Found ",
+         length(group_levels), " levels: ",
+         paste(group_levels, collapse = ", "), ".")
+  }
+  
+  # Run LOO cross-validation
+  perf.result <- mixOmics::perf(
     model,
     validation = "loo",
     dist = "centroids.dist"
   )
-  #optimal.ncomp <- perf.result$choice.ncomp["BER", "centroids.dist"]
   
   predicted <- as.factor(perf.result$class$centroids.dist[, , "comp1"])
-  actual <- model$Y
+  actual    <- model$Y
   
-  conf.mat <- table(Predicted = factor(predicted, levels = levels(model$Y)),
-                    Actual    = factor(actual,    levels = levels(model$Y)))
+  # Build confusion matrix
+  conf.mat <- table(
+    Predicted = factor(predicted, levels = group_levels),
+    Actual    = factor(actual,    levels = group_levels)
+  )
   print(conf.mat)
   
-  tp <- conf.mat[2, 2]
-  tn <- conf.mat[1, 1]
-  fp <- conf.mat[2, 1]
-  fn <- conf.mat[1, 2]
+  # Index by name using reference_group, not by position
+  tp <- conf.mat[reference_group, reference_group]
+  tn <- conf.mat[other_group,     other_group]
+  fp <- conf.mat[reference_group, other_group]
+  fn <- conf.mat[other_group,     reference_group]
   
   accuracy    <- (tp + tn) / sum(conf.mat)
-  sensitivity <- tp / (tp + fn)
+  recall      <- tp / (tp + fn)
   specificity <- tn / (tn + fp)
-  ber         <- 1 - (sensitivity + specificity) / 2
+  precision   <- tp / (tp + fp)
+  ber         <- 1 - (recall + specificity) / 2
   
-  perfornamce_summary <- data.frame(accuracy = accuracy,
-                                       sensitivity = sensitivity,
-                                       specificity = specificity,
-                                       ber = ber)
+  # F-beta: when beta = 1 this is the standard F1 score
+  f_beta <- if (precision + recall > 0) {
+    (1 + beta^2) * (precision * recall) / ((beta^2 * precision) + recall)
+  } else {
+    0
+  }
   
+  performance_summary <- data.frame(
+    accuracy    = accuracy,
+    specificity = specificity,
+    recall      = recall,
+    precision   = precision,
+    f_beta      = f_beta
+  )
   
-  conf.df <- as.data.frame(conf.mat) %>%
-    group_by(Actual) %>%
-    mutate(
+  # Build confusion matrix plot
+  conf.df <- as.data.frame(conf.mat) |>
+    dplyr::group_by(Actual) |>
+    dplyr::mutate(
       Total = sum(Freq),
       Pct   = round(Freq / Total * 100, 1),
       Label = paste0(Freq, "\n(", Pct, "%)")
-    ) %>%
-    mutate(
-      Actual    = recode(Actual,    "Naive" = "Baseline", "10-50_1/day" = "Withdrawal"),
-      Predicted = recode(Predicted, "Naive" = "Baseline", "10-50_1/day" = "Withdrawal")
-    )%>%
-    ungroup()
+    ) |>
+    dplyr::ungroup()
   
-  p <- ggplot(conf.df, aes(x = Actual, y = Predicted, fill = Pct)) +
-    geom_tile(color = "white", linewidth = 1.2) +
-    annotate("rect",
-             xmin = 0.5, xmax = length(unique(conf.df$Actual)) + 0.5,
-             ymin = 0.5, ymax = length(unique(conf.df$Predicted)) + 0.5,
-             fill = NA, color = "black", linewidth = .5) +
-    geom_text(aes(label = Label), size = 6, fontface = "bold") +
-    scale_fill_gradient(low = "white", high = "steelblue") +
-    labs(
+  p <- ggplot2::ggplot(conf.df, ggplot2::aes(x = Actual, y = Predicted, fill = Pct)) +
+    ggplot2::geom_tile(color = "white", linewidth = 1.2) +
+    ggplot2::annotate("rect",
+                      xmin = 0.5, xmax = length(unique(conf.df$Actual)) + 0.5,
+                      ymin = 0.5, ymax = length(unique(conf.df$Predicted)) + 0.5,
+                      fill = NA, color = "black", linewidth = .5) +
+    ggplot2::geom_text(ggplot2::aes(label = Label), size = 6, fontface = "bold") +
+    ggplot2::scale_fill_gradient(low = "white", high = "steelblue") +
+    ggplot2::labs(
       title    = NULL,
       subtitle = NULL,
       x = "Actual",
       y = "Predicted"
     ) +
-    theme_minimal(base_size = 20) +
-    theme(
+    ggplot2::theme_minimal(base_size = 20) +
+    ggplot2::theme(
       legend.position = "none",
-      panel.grid      = element_blank(),
-      axis.text.y     = element_text(size = 18, angle = 90, hjust = 0.5),
-      axis.text.x     = element_text(size = 18)
+      panel.grid      = ggplot2::element_blank(),
+      axis.text.y     = ggplot2::element_text(size = 18, angle = 90, hjust = 0.5),
+      axis.text.x     = ggplot2::element_text(size = 18)
     ) +
-    coord_equal()
+    ggplot2::coord_equal()
   
-  
-  #Return the results as a list
   return(list(
-    performance_summary = perfornamce_summary,
-    fig_conf_matrix = p
+    performance_summary = performance_summary,
+    fig_conf_matrix     = p
   ))
   
 }
 
-
+#' Leave-One-Out Cross-Validation and Confusion Matrix for Multi-Class sPLS-DA
+#'
+#' Runs LOO cross-validation on a fitted `mixOmics::splsda` model using
+#' centroid distance classification on the first 2 components, computes a
+#' confusion matrix, and returns per-class and overall performance metrics
+#' alongside a publication-ready confusion matrix heatmap. Designed for
+#' contrasts with 3 groups.
+#'
+#' @param model A fitted `mixOmics::splsda` model object with at least 2
+#'   components and 3 outcome levels in `model$Y`.
+#' @param reference_group Character string specifying the level of `model$Y`
+#'   that should be treated as the **positive class** when computing one-vs-rest
+#'   metrics. Must match one of the levels in `model$Y`.
+#' @param beta Numeric. The beta parameter for the F-beta score, controlling
+#'   the trade-off between precision and recall. `beta = 1` (default) gives the
+#'   standard F1 score (equal weight). `beta < 1` weights precision more
+#'   heavily; `beta > 1` weights recall more heavily.
+#'
+#' @return A named list with three elements:
+#'   \describe{
+#'     \item{performance_summary}{Data frame with one row per class. Columns:
+#'       `class`, `recall` (TP rate), `specificity` (TN rate), `precision`
+#'       (positive predictive value), `f_beta` (F-beta score at the specified
+#'       `beta`). The row corresponding to `reference_group` is the primary
+#'       class of interest.}
+#'     \item{overall_summary}{Data frame with one row. Columns: `accuracy`
+#'       (overall), `macro_recall`, `macro_precision`, `macro_f_beta`,
+#'       `ber` (balanced error rate, i.e., 1 - mean per-class recall).}
+#'     \item{fig_conf_matrix}{ggplot object showing the confusion matrix as a
+#'       tile heatmap with counts and percentages.}
+#'   }
+#'
+#' @details
+#' For each class, one-vs-rest metrics are computed:
+#' \describe{
+#'   \item{TP}{Predicted as this class, actually this class.}
+#'   \item{TN}{Predicted as another class, actually another class.}
+#'   \item{FP}{Predicted as this class, actually another class.}
+#'   \item{FN}{Predicted as another class, actually this class.}
+#' }
+#'
+#' Classification uses `"comp2"` from the `perf()` output, meaning predictions
+#' are based on the joint information from both component 1 and component 2.
+#' With K = 3 groups there are K - 1 = 2 meaningful discriminant axes, so this
+#' uses all available discriminant information.
+#'
+#' The F-beta score is computed per class as:
+#' \deqn{F_\beta = (1 + \beta^2) \cdot \frac{precision \cdot recall}{(\beta^2 \cdot precision) + recall}}
+#'
+#' Macro-averaged metrics (in `overall_summary`) are the unweighted mean of
+#' per-class values, treating all classes equally regardless of sample size.
+#'
+#' @examples
+#' \dontrun{
+#' model <- mixOmics::splsda(X, Y, ncomp = 2)
+#'
+#' results <- loocv_multiclass(model, reference_group = "Naive")
+#'
+#' results$performance_summary   # per-class metrics
+#' results$overall_summary       # macro-averaged metrics
+#' results$fig_conf_matrix
+#' }
+#'
+#' @importFrom mixOmics perf
+#' @importFrom dplyr group_by mutate ungroup
+#' @importFrom ggplot2 ggplot aes geom_tile geom_text annotate scale_fill_gradient
+#'   labs theme_minimal theme element_blank element_text coord_equal
+#'
+#' @export
+loocv_multiclass <- function(model, reference_group, beta = 1) {
+  
+  # Validate inputs
+  group_levels <- levels(model$Y)
+  n_groups     <- length(group_levels)
+  
+  if (n_groups < 3) {
+    stop("This function is designed for 3+ groups. Found ",
+         n_groups, " levels: ", paste(group_levels, collapse = ", "),
+         ". Use loocv() for 2-group contrasts.")
+  }
+  
+  if (!reference_group %in% group_levels) {
+    stop("reference_group '", reference_group, "' not found in model$Y. ",
+         "Available levels: ", paste(group_levels, collapse = ", "), ".")
+  }
+  
+  # Run LOO cross-validation
+  perf.result <- mixOmics::perf(
+    model,
+    validation = "loo",
+    dist = "centroids.dist"
+  )
+  
+  # Use comp2 predictions: these incorporate both component 1 and component 2
+  predicted <- as.factor(perf.result$class$centroids.dist[, , "comp2"])
+  actual    <- model$Y
+  
+  # Build confusion matrix
+  conf.mat <- table(
+    Predicted = factor(predicted, levels = group_levels),
+    Actual    = factor(actual,    levels = group_levels)
+  )
+  print(conf.mat)
+  
+  # ---------------------------------------------------------------------------
+  # Per-class one-vs-rest metrics
+  # ---------------------------------------------------------------------------
+  per_class <- lapply(group_levels, function(cls) {
+    
+    tp <- conf.mat[cls, cls]
+    fp <- sum(conf.mat[cls, ]) - tp
+    fn <- sum(conf.mat[, cls]) - tp
+    tn <- sum(conf.mat) - tp - fp - fn
+    
+    recall    <- if ((tp + fn) > 0) tp / (tp + fn) else 0
+    specificity <- if ((tn + fp) > 0) tn / (tn + fp) else 0
+    precision <- if ((tp + fp) > 0) tp / (tp + fp) else 0
+    
+    f_beta_val <- if ((precision + recall) > 0) {
+      (1 + beta^2) * (precision * recall) / ((beta^2 * precision) + recall)
+    } else {
+      0
+    }
+    
+    data.frame(
+      class       = cls,
+      recall      = recall,
+      specificity = specificity,
+      precision   = precision,
+      f_beta      = f_beta_val,
+      stringsAsFactors = FALSE
+    )
+  })
+  
+  performance_summary <- do.call(rbind, per_class)
+  
+  # ---------------------------------------------------------------------------
+  # Overall / macro-averaged metrics
+  # ---------------------------------------------------------------------------
+  accuracy      <- sum(diag(conf.mat)) / sum(conf.mat)
+  macro_recall    <- mean(performance_summary$recall)
+  macro_precision <- mean(performance_summary$precision)
+  macro_f_beta    <- mean(performance_summary$f_beta)
+  ber             <- 1 - macro_recall
+  
+  overall_summary <- data.frame(
+    accuracy        = accuracy,
+    macro_recall    = macro_recall,
+    macro_precision = macro_precision,
+    macro_f_beta    = macro_f_beta,
+    ber             = ber
+  )
+  
+  # ---------------------------------------------------------------------------
+  # Confusion matrix plot
+  # ---------------------------------------------------------------------------
+  conf.df <- as.data.frame(conf.mat) |>
+    dplyr::group_by(Actual) |>
+    dplyr::mutate(
+      Total = sum(Freq),
+      Pct   = round(Freq / Total * 100, 1),
+      Label = paste0(Freq, "\n(", Pct, "%)")
+    ) |>
+    dplyr::ungroup()
+  
+  p <- ggplot2::ggplot(conf.df, ggplot2::aes(x = Actual, y = Predicted, fill = Pct)) +
+    ggplot2::geom_tile(color = "white", linewidth = 1.2) +
+    ggplot2::annotate("rect",
+                      xmin = 0.5, xmax = n_groups + 0.5,
+                      ymin = 0.5, ymax = n_groups + 0.5,
+                      fill = NA, color = "black", linewidth = .5) +
+    ggplot2::geom_text(ggplot2::aes(label = Label), size = 5, fontface = "bold") +
+    ggplot2::scale_fill_gradient(low = "white", high = "steelblue") +
+    ggplot2::labs(
+      title    = NULL,
+      subtitle = NULL,
+      x = "Actual",
+      y = "Predicted"
+    ) +
+    ggplot2::theme_minimal(base_size = 20) +
+    ggplot2::theme(
+      legend.position = "none",
+      panel.grid      = ggplot2::element_blank(),
+      axis.text.y     = ggplot2::element_text(size = 16, angle = 90, hjust = 0.5),
+      axis.text.x     = ggplot2::element_text(size = 16)
+    ) +
+    ggplot2::coord_equal()
+  
+  return(list(
+    performance_summary = performance_summary,
+    overall_summary     = overall_summary,
+    fig_conf_matrix     = p
+  ))
+  
+}

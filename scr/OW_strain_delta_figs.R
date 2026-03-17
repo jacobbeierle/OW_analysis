@@ -9,6 +9,7 @@ setwd("C:/Users/beierj/OneDrive - The Jackson Laboratory/Desktop/OW_preprint_ana
 
 #Jake's functions for OW project
 source("scr/OW_preprint_functions.R")
+source("scr/OW_package_functions.R")
 
 #Set variables and directories----
 
@@ -130,9 +131,11 @@ theme_strain_deltas <- function(base_size = 11, base_family = "") {
       # Axis styling - no ticks
       axis.line = element_blank(),
       axis.ticks = element_blank(),
-      axis.text = element_text(color = "black", size = rel(0.7)),
+      axis.text.y = element_text(color = "black", size = rel(1.1), angle = 90,
+                                 hjust = 0.5, vjust = -1),
       axis.text.x = element_blank(),
       axis.title = element_text(color = "black", size = rel(1.3), face = "bold"),
+      axis.title.y = element_text(vjust = -1),
       
       # Plot styling
       plot.background = element_rect(fill = "white", color = NA),
@@ -149,8 +152,8 @@ plot_delta <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1
     stat_summary(geom = "errorbar", width = 0.5) +
     labs(y = bquote(bold(Delta ~ .(yaxis_lab))),
          x = NULL) +
-    theme_strain_deltas() +
     scale_fill_manual(values = strain_delta.colors) +
+    theme_strain_deltas()+
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
   
   print_fixed_panel_size(p1, paste0("results/preprint_figures/strain_deltas/", yaxis, ".pdf"),
@@ -204,8 +207,8 @@ plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing
 delta_stats <- function(outcome, factor){
   model <- lm(outcome ~ factor)
   if(0.05 < shapiro.test(residuals(model))[["p.value"]]){
-    return(summary(aov(model)))
-  }else{return(kruskal.test(outcome ~ factor))}
+    return(list(shapiro.test(residuals(model)) ,summary(aov(model))))
+  }else{return(list(shapiro.test(residuals(model)) ,kruskal.test(outcome ~ factor)))}
 }
 
 #None of these are normally distributed
