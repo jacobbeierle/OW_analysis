@@ -47,6 +47,7 @@ data.nextflow.raw$tx[grep("aseline", data.nextflow.raw$network_filename)] <- "Na
 #Filter only Naive and low chronic mice, remove fecal boli
 data.nextflow.raw <- data.nextflow.raw %>% 
   filter(tx == "Naive" | tx == "10-50_1/day") %>% 
+  filter( (inter_inj == 30 & tx == "Naive") | inter_inj == 120 ) %>%
   filter(strain != "C3H/HeJ") %>% 
   dplyr::select(!x0:x149) %>% 
   dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))

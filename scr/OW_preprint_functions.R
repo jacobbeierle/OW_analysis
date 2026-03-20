@@ -2,10 +2,22 @@
 
 #Pallet for withdrawal vs baseline figures
 withdrawal_colors <- c(
-  "Naive" = "#2C5F8D",      # Deep blue
-  "10-50_1/day" = "#C84630"   # Deep red
+  "Naive" = "#2C5F8D",
+  "10-50_1/day" = "#C84630" 
 )
 
+withdrawal_dose_response_colors <- c(
+  "Naive" = "#2C5F8D", 
+  "Acute" = "#C47A2B",
+  "10-50_1/day" = "#C84630", 
+  "20-100_2/day" = "#32093B"
+)
+
+B6J_withdrawal_dose_response_colors <- c(
+  "Naive" = "#2C5F8D", 
+  "Acute" = "#7AB648",
+  "10-50_1/day" = "#C84630"
+)
 #Strain colors
 strain_delta.colors <- RColorBrewer::brewer.pal(8, "Dark2") %>% c("#9E9E9E", "#545454")
 
@@ -20,6 +32,11 @@ strain_delta_loco_sPLSDA.colors <- c(
 
 #Tx shapes
 tx_shapes <- c("10-50_1/day" = 4, "Naive" = 21)
+
+dose_response_strain_shapes <- c("129S1/SvlmJ" = 23, 
+                                 "BALB/cJ" = 25, 
+                                 "C57BL/6J" = 21,
+                                 "DBA/2J" = 8)
 
 #----Main theme function for strain delta plots----
 theme_strain_deltas <- function(base_size = 11, base_family = "") {

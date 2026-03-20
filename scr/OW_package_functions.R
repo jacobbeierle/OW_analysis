@@ -434,19 +434,15 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 }
 
 #----Sparse PCA and LDA Analysis by Group----
-#' Sparse PCA and LDA Analysis by Group
+#' Sparse PCA and sPLS-DA Analysis by Group
 #'
-#' Performs three complementary dimensionality reduction analyses on behavioral
+#' Performs two complementary dimensionality reduction analyses on behavioral
 #' feature data:
 #'
 #' 1. **Sparse PCA (sPCA)**: Reduces high-dimensional features into sparse
 #'    principal components for visualization and variance explanation.
-#' 2. **sPLS-DA on raw features**: Supervised classification of treatment groups
+#' 2. **sPLS-DA on raw features**: Supervised classification of groups
 #'    directly from z-scored behavioral features.
-#' 3. **sPLS-DA on sparse PCs**: Supervised classification of treatment groups
-#'    using sparse PC scores as input, combining unsupervised dimensionality
-#'    reduction with supervised discrimination. Also computes back-projected
-#'    feature importance scores on LD1.
 #'
 #' @param df A data frame where:
 #'   - Columns 1 to (`first_pheno_col` - 1) contain metadata (must include
@@ -456,7 +452,7 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #' @param obs_id_col Character string naming the column that uniquely identifies
 #'   each observation (e.g., `"network_filename"`, `"mouse_id"`).
 #' @param contrast_col Character string naming the column that defines the
-#'   grouping variable for supervised discrimination in both sPLS-DA analyses
+#'   grouping variable for supervised discrimination in the sPLS-DA
 #'   (e.g., `"tx"`).
 #' @param other_metadata Character vector of additional metadata column names to
 #'   carry through to score data frames, or NULL.
@@ -474,6 +470,12 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #' @param spca_max_iter Integer. Maximum number of iterations for the SGCCA
 #'   algorithm used by `mixOmics::spca()`. Increase if you see convergence
 #'   warnings, especially with many components. Default is 1000.
+#' @param splsda_ncomp Integer. Number of components to extract in the
+#'   sPLS-DA model via `mixOmics::splsda()`. For a K-group contrast, at most
+#'   K - 1 components carry discriminant information. Default is 2. Set
+#'   explicitly when you need more components (e.g., `3` for a 4-group
+#'   contrast) or when you need to match the `ncomp` expected by a downstream
+#'   `loocv_multiclass()` call.
 #' @param first_pheno_col Integer. Column index where phenotype features begin.
 #'   Default is 6.
 #' @param spca_color_var Character string naming a metadata column to map to
@@ -491,17 +493,17 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #' @param spca_shape_values Named vector of shape codes for `spca_shape_var`
 #'   levels (passed to `scale_shape_manual`), or NULL to use default ggplot2
 #'   shapes. Ignored when `spca_shape_var` is NULL.
-#' @param lda_color_var Character string naming a metadata column to map to
-#'   point color in both LDA scatter plots (raw-feature and sPCA-based),
-#'   or NULL to omit color mapping. Automatically detected as continuous or
-#'   discrete from the column type in `df`.
-#' @param lda_shape_var Character string naming a metadata column to map to
-#'   point shape in both LDA scatter plots, or NULL to omit shape mapping.
-#' @param lda_color_palette Same format as `spca_color_palette`, applied to the
-#'   LDA scatter plots. Ignored when `lda_color_var` is NULL.
-#' @param lda_shape_values Named vector of shape codes for `lda_shape_var`
+#' @param sPLSDA_color_var Character string naming a metadata column to map to
+#'   point color in the sPLS-DA scatter plot, or NULL to omit color mapping.
+#'   Automatically detected as continuous or discrete from the column type in
+#'   `df`.
+#' @param sPLSDA_shape_var Character string naming a metadata column to map to
+#'   point shape in the sPLS-DA scatter plot, or NULL to omit shape mapping.
+#' @param sPLSDA_color_palette Same format as `spca_color_palette`, applied to
+#'   the sPLS-DA scatter plot. Ignored when `sPLSDA_color_var` is NULL.
+#' @param sPLSDA_shape_values Named vector of shape codes for `sPLSDA_shape_var`
 #'   levels (passed to `scale_shape_manual`), or NULL to use default ggplot2
-#'   shapes. Ignored when `lda_shape_var` is NULL.
+#'   shapes. Ignored when `sPLSDA_shape_var` is NULL.
 #' @param include_legend Logical. Whether to include legends on all scatter
 #'   plots. Default is FALSE.
 #'
@@ -517,77 +519,66 @@ complete_and_impute <- function(df, id_col, time_col, group_cols, value_cols) {
 #'     \item{df_spca_feature_loadings}{Matrix – Full sparse PCA loading matrix.}
 #'     \item{df_spca_scores}{Data frame – Per-mouse sparse PC scores with metadata.}
 #'     \item{fig_spca_scatter}{ggplot – PC1 vs PC2 scatter.}
+#'     \item{model_sPCA}{mixOmics spca model object.}
 #'   }
 #'
-#'   **sPLS-DA on raw features:**
+#'   **sPLS-DA outputs:**
 #'   \describe{
-#'     \item{fig_splsda_raw_scatter}{ggplot – LD1 vs LD2 scatter from raw features.}
-#'     \item{df_splsda_raw_scores}{Data frame – Per-mouse LD scores with metadata.}
-#'     \item{fig_splsda_raw_ld1_loadings}{ggplot – Feature loadings on LD1 (filtered).}
-#'     \item{df_splsda_raw_loadings}{Matrix – Full sPLS-DA loading matrix.}
-#'   }
-#'
-#'   **sPLS-DA on sparse PCs:**
-#'   \describe{
-#'     \item{fig_spca_lda_scatter}{ggplot – LD1 vs LD2 scatter from sparse PCs.}
-#'     \item{fig_spca_lda_loadings}{ggplot – PC loadings on LD1 (filtered).}
-#'     \item{df_spca_lda_feature_importance}{Data frame – Back-projected feature
-#'       importance on LD1, sorted by absolute loading.}
+#'     \item{fig_splsda_scatter}{ggplot – LD1 vs LD2 scatter.}
+#'     \item{df_splsda_scores}{Data frame – Per-mouse LD scores with metadata.}
+#'     \item{fig_splsda_ld1_loadings}{ggplot – Feature loadings on LD1 (filtered).}
+#'     \item{df_splsda_loadings}{Matrix – Full sPLS-DA loading matrix.}
+#'     \item{model_sPLSDA}{mixOmics splsda model object (fitted with
+#'       `splsda_ncomp` components).}
 #'   }
 #'
 #' @details
 #' Requires: dplyr, tidyr, tibble, stringr, ggplot2, rlang, mixOmics, latex2exp.
-#' Expects helper functions `theme_sPCA()`, `theme_LDA()` in the calling
+#' Expects helper functions `theme_sPCA()`, `theme_sPLSDA()` in the calling
 #' environment.
 #'
 #' @examples
 #' \dontrun{
-#' # Discrete color: strain (factor) with manual palette
-#' results <- sPCA_LDA_by_tx(
+#' # Auto ncomp for both sPCA and sPLS-DA (K-1 for sPLS-DA)
+#' results <- sPCA_sPLSDA_by_group(
 #'   my_data,
 #'   obs_id_col = "network_filename", contrast_col = "tx",
 #'   spca_color_var = "strain", spca_shape_var = "tx",
 #'   spca_color_palette = my_strain_colors,
-#'   lda_color_var = "tx", lda_color_palette = withdrawal_colors
+#'   sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors
 #' )
 #'
-#' # Continuous color: body_weight (numeric) with gradient
-#' results <- sPCA_LDA_by_tx(
+#' # Explicitly set sPLS-DA to 3 components for a 4-group contrast
+#' results <- sPCA_sPLSDA_by_group(
 #'   my_data,
-#'   obs_id_col = "mouse_id", contrast_col = "tx",
-#'   spca_color_var = "body_weight",
-#'   spca_color_palette = c("navy", "white", "firebrick"),
-#'   lda_color_var = "tx"
+#'   obs_id_col = "mouse_id", contrast_col = "dose_group",
+#'   splsda_ncomp = 3,
+#'   sPLSDA_color_var = "dose_group"
 #' )
 #'
-#' # Continuous color with low/high gradient
-#' results <- sPCA_LDA_by_tx(
-#'   my_data,
-#'   obs_id_col = "mouse_id", contrast_col = "tx",
-#'   spca_color_var = "age_weeks",
-#'   spca_color_palette = list(low = "blue", high = "red"),
-#'   lda_color_var = "tx"
-#' )
+#' # Then pass the model to loocv_multiclass with matching ncomp
+#' loocv_multiclass(results$model_sPLSDA, reference_group = "Naive", ncomp = 3)
 #' }
 #'
 #' @export
 sPCA_sPLSDA_by_group <- function(df,
-                              obs_id_col,
-                              contrast_col,
-                              other_metadata     = NULL,
-                              spca_ncomp         = NULL,
-                              var_threshold      = 0.90,
-                              spca_max_iter      = 1000,
-                              first_pheno_col    = 6,
-                              spca_color_var     = NULL,
-                              spca_shape_var     = NULL,
-                              spca_color_palette = NULL,
-                              spca_shape_values  = NULL,
-                              sPLSDA_color_var      = NULL,
-                              sPLSDA_shape_var      = NULL,
-                              sPLSDA_color_palette  = NULL,
-                              sPLSDA_shape_values   = NULL,
-                              include_legend     = FALSE) {
+                                 obs_id_col,
+                                 contrast_col,
+                                 other_metadata     = NULL,
+                                 spca_ncomp         = NULL,
+                                 var_threshold      = 0.90,
+                                 spca_max_iter      = 1000,
+                                 splsda_ncomp       = 2,
+                                 first_pheno_col    = 6,
+                                 spca_color_var     = NULL,
+                                 spca_shape_var     = NULL,
+                                 spca_color_palette = NULL,
+                                 spca_shape_values  = NULL,
+                                 sPLSDA_color_var      = NULL,
+                                 sPLSDA_shape_var      = NULL,
+                                 sPLSDA_color_palette  = NULL,
+                                 sPLSDA_shape_values   = NULL,
+                                 include_legend     = FALSE) {
   
   # ---------------------------------------------------------------------------
   # Helper: apply the appropriate color scale based on continuous vs discrete
@@ -700,6 +691,9 @@ sPCA_sPLSDA_by_group <- function(df,
   zscored_features <- as.data.frame(sapply(feature_matrix, function(x) as.vector(scale(x))))
   treatment_labels <- df |> dplyr::pull(!!rlang::sym(contrast_col)) |> as.factor()
   
+  # Report splsda_ncomp being used
+  message("sPLS-DA fitting with ncomp = ", splsda_ncomp, ".")
+  
   # Assemble the set of metadata columns to retain in score data frames:
   # always obs_id_col + contrast_col, plus any non-NULL aesthetic mapping columns.
   # c() silently drops NULLs, and unique() prevents duplicates when the same
@@ -798,29 +792,74 @@ sPCA_sPLSDA_by_group <- function(df,
     tibble::rownames_to_column(var = "Feature")
   
   # ---------------------------------------------------------------------------
-  # 2. sPLS-DA on  z-scored features (direct supervised discrimination)
+  # 2. sPLS-DA on z-scored features (direct supervised discrimination)
   # ---------------------------------------------------------------------------
-  splsda_model <- mixOmics::splsda(zscored_features, treatment_labels)
+  splsda_model <- mixOmics::splsda(zscored_features, treatment_labels,
+                                   ncomp = splsda_ncomp)
   
   splsda_scores <- (splsda_model$X %*% splsda_model$loadings[[1]]) |>
     dplyr::bind_cols(df |> dplyr::select(dplyr::all_of(metadata_cols))) |>
     dplyr::mutate(dplyr::across(dplyr::all_of(setdiff(metadata_cols, cols_to_not_coerce)),
                                 as.factor))
   
-  fig_splsda_scatter <- build_scatter(
-    plot_df       = splsda_scores,
-    x_col         = "comp1",
-    y_col         = "comp2",
-    x_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{1}}$"),
-    y_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{2}}$"),
-    color_var     = sPLSDA_color_var,
-    shape_var     = sPLSDA_shape_var,
-    color_palette = sPLSDA_color_palette,
-    shape_values  = sPLSDA_shape_values,
-    point_size    = 2,
-    plot_theme    = theme_sPLSDA(),
-    include_legend = include_legend
-  )
+  # sPLS-DA scatter plot: comp1 vs comp2 when ncomp >= 2,
+  # jitter strip plot on comp1 alone when ncomp == 1
+  if (splsda_ncomp >= 2) {
+    fig_splsda_scatter <- build_scatter(
+      plot_df       = splsda_scores,
+      x_col         = "comp1",
+      y_col         = "comp2",
+      x_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{1}}$"),
+      y_lab         = latex2exp::TeX("$\\textbf{LD}_{\\textbf{2}}$"),
+      color_var     = sPLSDA_color_var,
+      shape_var     = sPLSDA_shape_var,
+      color_palette = sPLSDA_color_palette,
+      shape_values  = sPLSDA_shape_values,
+      point_size    = 2,
+      plot_theme    = theme_sPLSDA(),
+      include_legend = include_legend
+    )
+  } else {
+    # Single-component: jitter plot on LD1
+    p <- ggplot2::ggplot(splsda_scores,
+                         ggplot2::aes(x = .data[[contrast_col]], y = .data[["comp1"]]))
+    
+    point_mapping <- list()
+    if (!is.null(sPLSDA_color_var)) point_mapping[["colour"]] <- rlang::sym(sPLSDA_color_var)
+    if (!is.null(sPLSDA_shape_var)) point_mapping[["shape"]]  <- rlang::sym(sPLSDA_shape_var)
+    if (!is.null(sPLSDA_shape_var) && !is.null(sPLSDA_color_var)) {
+      point_mapping[["fill"]] <- rlang::sym(sPLSDA_color_var)
+    }
+    
+    if (length(point_mapping) > 0) {
+      p <- p + ggplot2::geom_jitter(width = 0.2, size = 2,
+                                    mapping = do.call(ggplot2::aes, point_mapping))
+    } else {
+      p <- p + ggplot2::geom_jitter(width = 0.2, size = 2)
+    }
+    
+    if (!is.null(sPLSDA_color_var)) {
+      color_is_continuous <- is.numeric(splsda_scores[[sPLSDA_color_var]])
+      p <- apply_color_scale(p, sPLSDA_color_palette, color_is_continuous, "color")
+      if (!is.null(sPLSDA_shape_var)) {
+        p <- apply_color_scale(p, sPLSDA_color_palette, color_is_continuous, "fill")
+      }
+    }
+    if (!is.null(sPLSDA_shape_var) && !is.null(sPLSDA_shape_values)) {
+      p <- p + ggplot2::scale_shape_manual(values = sPLSDA_shape_values)
+    }
+    
+    p <- p +
+      ggplot2::labs(x = NULL,
+                    y = latex2exp::TeX("$\\textbf{LD}_{\\textbf{1}}$")) +
+      theme_sPLSDA()
+    
+    if (!include_legend) {
+      p <- p + ggplot2::theme(legend.position = "none")
+    }
+    
+    fig_splsda_scatter <- p
+  }
   
   # LD1 feature loadings (filtered to |loading| > 0.05)
   splsda_loadings <- splsda_model$loadings[[1]] |>
@@ -851,7 +890,8 @@ sPCA_sPLSDA_by_group <- function(df,
     df_spca_scores             = as.data.frame(spca_scores),
     fig_spca_scatter           = fig_spca_scatter,
     model_sPCA                 = spca_model,
-    # sPLS-DA on  features
+    # sPLS-DA
+    splsda_ncomp           = splsda_ncomp,
     fig_splsda_scatter     = fig_splsda_scatter,
     df_splsda_scores       = splsda_scores,
     fig_splsda_ld1_loadings = fig_splsda_ld1_loadings,
@@ -861,8 +901,6 @@ sPCA_sPLSDA_by_group <- function(df,
   
   return(output_list)
 }
-
-
 
 #----LOOCV, making confusion matrices----
 #' Leave-One-Out Cross-Validation and Confusion Matrix for sPLS-DA
@@ -1040,16 +1078,21 @@ loocv <- function(model, reference_group, beta = 1) {
 #' Leave-One-Out Cross-Validation and Confusion Matrix for Multi-Class sPLS-DA
 #'
 #' Runs LOO cross-validation on a fitted `mixOmics::splsda` model using
-#' centroid distance classification on the first 2 components, computes a
-#' confusion matrix, and returns per-class and overall performance metrics
-#' alongside a publication-ready confusion matrix heatmap. Designed for
-#' contrasts with 3 groups.
+#' centroid distance classification, computes a confusion matrix, and returns
+#' per-class and overall performance metrics alongside a publication-ready
+#' confusion matrix heatmap. Designed for contrasts with 3+ groups.
 #'
-#' @param model A fitted `mixOmics::splsda` model object with at least 2
-#'   components and 3 outcome levels in `model$Y`.
+#' @param model A fitted `mixOmics::splsda` model object with outcome levels
+#'   stored in `model$Y`.
 #' @param reference_group Character string specifying the level of `model$Y`
 #'   that should be treated as the **positive class** when computing one-vs-rest
 #'   metrics. Must match one of the levels in `model$Y`.
+#' @param ncomp Integer. Number of sPLS-DA components to use for classification
+#'   in the LOO predictions. Predictions at `ncomp` are cumulative, meaning
+#'   they incorporate information from components 1 through `ncomp` jointly.
+#'   Must be between 1 and the number of components in the fitted model
+#'   (`model$ncomp`). For a K-group contrast, at most K - 1 components carry
+#'   discriminant information.
 #' @param beta Numeric. The beta parameter for the F-beta score, controlling
 #'   the trade-off between precision and recall. `beta = 1` (default) gives the
 #'   standard F1 score (equal weight). `beta < 1` weights precision more
@@ -1064,7 +1107,8 @@ loocv <- function(model, reference_group, beta = 1) {
 #'       class of interest.}
 #'     \item{overall_summary}{Data frame with one row. Columns: `accuracy`
 #'       (overall), `macro_recall`, `macro_precision`, `macro_f_beta`,
-#'       `ber` (balanced error rate, i.e., 1 - mean per-class recall).}
+#'       `ber` (balanced error rate, i.e., 1 - mean per-class recall),
+#'       `ncomp` (number of components used).}
 #'     \item{fig_conf_matrix}{ggplot object showing the confusion matrix as a
 #'       tile heatmap with counts and percentages.}
 #'   }
@@ -1078,10 +1122,11 @@ loocv <- function(model, reference_group, beta = 1) {
 #'   \item{FN}{Predicted as another class, actually this class.}
 #' }
 #'
-#' Classification uses `"comp2"` from the `perf()` output, meaning predictions
-#' are based on the joint information from both component 1 and component 2.
-#' With K = 3 groups there are K - 1 = 2 meaningful discriminant axes, so this
-#' uses all available discriminant information.
+#' The `perf()` output stores predictions cumulatively: `"comp1"` uses only
+#' component 1, `"comp2"` uses components 1 and 2 jointly, and so on. The
+#' `ncomp` argument selects which cumulative prediction to evaluate. For a
+#' K-group contrast, K - 1 components carry discriminant information, so
+#' setting `ncomp` higher than K - 1 will not improve classification.
 #'
 #' The F-beta score is computed per class as:
 #' \deqn{F_\beta = (1 + \beta^2) \cdot \frac{precision \cdot recall}{(\beta^2 \cdot precision) + recall}}
@@ -1091,12 +1136,16 @@ loocv <- function(model, reference_group, beta = 1) {
 #'
 #' @examples
 #' \dontrun{
-#' model <- mixOmics::splsda(X, Y, ncomp = 2)
+#' model <- mixOmics::splsda(X, Y, ncomp = 3)
 #'
-#' results <- loocv_multiclass(model, reference_group = "Naive")
+#' # Use 2 components (appropriate for 3 groups)
+#' results <- loocv_multiclass(model, reference_group = "Naive", ncomp = 2)
+#'
+#' # Use only 1 component to see how much LD1 alone separates the groups
+#' results_1comp <- loocv_multiclass(model, reference_group = "Naive", ncomp = 1)
 #'
 #' results$performance_summary   # per-class metrics
-#' results$overall_summary       # macro-averaged metrics
+#' results$overall_summary       # macro-averaged metrics + ncomp used
 #' results$fig_conf_matrix
 #' }
 #'
@@ -1106,21 +1155,27 @@ loocv <- function(model, reference_group, beta = 1) {
 #'   labs theme_minimal theme element_blank element_text coord_equal
 #'
 #' @export
-loocv_multiclass <- function(model, reference_group, beta = 1) {
+loocv_multiclass <- function(model, reference_group, ncomp = 2, beta = 1) {
   
   # Validate inputs
   group_levels <- levels(model$Y)
   n_groups     <- length(group_levels)
-  
-  if (n_groups < 3) {
-    stop("This function is designed for 3+ groups. Found ",
-         n_groups, " levels: ", paste(group_levels, collapse = ", "),
-         ". Use loocv() for 2-group contrasts.")
-  }
+  max_ncomp    <- model$ncomp[1]
   
   if (!reference_group %in% group_levels) {
     stop("reference_group '", reference_group, "' not found in model$Y. ",
          "Available levels: ", paste(group_levels, collapse = ", "), ".")
+  }
+  
+  if (ncomp < 1 || ncomp > max_ncomp) {
+    stop("ncomp must be between 1 and ", max_ncomp,
+         " (the number of components in the fitted model). Got: ", ncomp, ".")
+  }
+  
+  if (ncomp > (n_groups - 1)) {
+    message("Note: ncomp = ", ncomp, " exceeds K - 1 = ", n_groups - 1,
+            " discriminant axes for ", n_groups, " groups. ",
+            "Components beyond K - 1 carry no additional discriminant information.")
   }
   
   # Run LOO cross-validation
@@ -1130,9 +1185,10 @@ loocv_multiclass <- function(model, reference_group, beta = 1) {
     dist = "centroids.dist"
   )
   
-  # Use comp2 predictions: these incorporate both component 1 and component 2
-  predicted <- as.factor(perf.result$class$centroids.dist[, , "comp2"])
-  actual    <- model$Y
+  # Build the component label to index into the perf results
+  comp_label <- paste0("comp", ncomp)
+  predicted  <- as.factor(perf.result$class$centroids.dist[, , comp_label])
+  actual     <- model$Y
   
   # Build confusion matrix
   conf.mat <- table(
@@ -1151,9 +1207,9 @@ loocv_multiclass <- function(model, reference_group, beta = 1) {
     fn <- sum(conf.mat[, cls]) - tp
     tn <- sum(conf.mat) - tp - fp - fn
     
-    recall    <- if ((tp + fn) > 0) tp / (tp + fn) else 0
+    recall      <- if ((tp + fn) > 0) tp / (tp + fn) else 0
     specificity <- if ((tn + fp) > 0) tn / (tn + fp) else 0
-    precision <- if ((tp + fp) > 0) tp / (tp + fp) else 0
+    precision   <- if ((tp + fp) > 0) tp / (tp + fp) else 0
     
     f_beta_val <- if ((precision + recall) > 0) {
       (1 + beta^2) * (precision * recall) / ((beta^2 * precision) + recall)
@@ -1176,7 +1232,7 @@ loocv_multiclass <- function(model, reference_group, beta = 1) {
   # ---------------------------------------------------------------------------
   # Overall / macro-averaged metrics
   # ---------------------------------------------------------------------------
-  accuracy      <- sum(diag(conf.mat)) / sum(conf.mat)
+  accuracy        <- sum(diag(conf.mat)) / sum(conf.mat)
   macro_recall    <- mean(performance_summary$recall)
   macro_precision <- mean(performance_summary$precision)
   macro_f_beta    <- mean(performance_summary$f_beta)
@@ -1187,7 +1243,8 @@ loocv_multiclass <- function(model, reference_group, beta = 1) {
     macro_recall    = macro_recall,
     macro_precision = macro_precision,
     macro_f_beta    = macro_f_beta,
-    ber             = ber
+    ber             = ber,
+    ncomp           = ncomp
   )
   
   # ---------------------------------------------------------------------------
