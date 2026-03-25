@@ -53,6 +53,7 @@ data.nextflow.raw <- data.nextflow.raw %>%
   dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort)) |> 
   dplyr::select(!contains("latency"))
 
+
 #----SETUP:     Create a summary table of the number of mice with only baseline, only withdrawal, or both observations----
 
 #Create and print a summary of all mice used in the study
@@ -261,15 +262,15 @@ for(i in 1:length(unique(strains$strains))){
   
   #Complete missing BL data, then median impute by strain and tx
   data.nextflow.strain_specific_completed_imputed <- complete_and_impute(data.nextflow.strain_specific, "mouse_id", "tx",
-                                                             group_cols = c("tx"), 
-                                                             value_cols = c(6:ncol(data.nextflow.all) ) )
+                                                                         group_cols = c("tx"), 
+                                                                         value_cols = c(6:ncol(data.nextflow.all) ) )
   write.csv(data.nextflow.all_completed_imputed, paste0("results/", clean_strain, "_imputed_completed.csv"), row.names = FALSE)
   
   #All Mice: Preparing data frames
   sPCA_strain_specific <- sPCA_sPLSDA_by_group(data.nextflow.strain_specific_imputed, obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
-                                                          var_threshold = sPCA_var_goal , first_pheno_col = 6,
-                                                          spca_color_var = "tx", spca_color_palette = withdrawal_colors,
-                                                          sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
+                                               var_threshold = sPCA_var_goal , first_pheno_col = 6,
+                                               spca_color_var = "tx", spca_color_palette = withdrawal_colors,
+                                               sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
   
   
   strain_specific_loocv <- loocv(sPCA_strain_specific$model_sPLSDA, reference_group = "10-50_1/day")
@@ -300,8 +301,8 @@ for(i in 1:length(unique(strains$strains))){
 
 #Include Activity level factor to the data.nextflow df
 data.nextflow.all_mouse_imputed_completed_deltas.with_activity <- left_join(data.nextflow.all_mouse_imputed_completed_deltas, 
-          data.frame(mouse_id = baseline$mouse_id, 
-                     locomotion = baseline$bin_sum_150_locomotion_distance_cm_threshold/100)) %>% 
+                                                                            data.frame(mouse_id = baseline$mouse_id, 
+                                                                                       locomotion = baseline$bin_sum_150_locomotion_distance_cm_threshold/100)) %>% 
   mutate(activity = case_when(
     strain == "129S1/SvlmJ" ~ "Low", 
     strain == "A/J" ~ "Low",
@@ -321,7 +322,7 @@ sPCA_strain_deltas <- sPCA_sPLSDA_by_group(data.nextflow.all_mouse_imputed_compl
                                            var_threshold = sPCA_var_goal , first_pheno_col = 6,
                                            spca_color_var = "strain", spca_color_palette = strain_delta.colors,
                                            sPLSDA_color_var = "strain", sPLSDA_color_palette = strain_delta.colors,
-                                           )
+)
 delta_high_low_loocv <- loocv(sPCA_strain_deltas$model_sPLSDA, reference_group = "Low")
 
 
@@ -349,7 +350,7 @@ sPCA_strain_deltas_activity <- sPCA_sPLSDA_by_group(data.nextflow.all_mouse_impu
                                                     var_threshold = sPCA_var_goal , first_pheno_col = 6,
                                                     spca_color_var = "locomotion", spca_color_palette = strain_delta_loco.colors,
                                                     sPLSDA_color_var = "activity", sPLSDA_color_palette = strain_delta_loco_sPLSDA.colors,
-                                                    )
+)
 # Change legend title AND value labels
 p <- sPCA_strain_deltas_activity$fig_spca_scatter +
   ggplot2::scale_color_gradientn(
@@ -367,11 +368,11 @@ print_fixed_panel_size(p, "results/preprint_figures/sPCA_plots/deltas/all_mice_s
 
 ########sPCA and sPLSDAs for delta values, colored by locomotion/activity group, no legends
 sPCA_strain_deltas_activity <- sPCA_sPLSDA_by_group(data.nextflow.all_mouse_imputed_completed_deltas.with_activity,
-                                                     obs_id_col = "mouse_id", contrast_col = "activity", other_metadata = "strain",
-                                                     var_threshold = sPCA_var_goal , first_pheno_col = 6,
-                                                     spca_color_var = "locomotion", spca_color_palette = strain_delta_loco.colors,
-                                                     sPLSDA_color_var = "activity", sPLSDA_color_palette = strain_delta_loco_sPLSDA.colors
-                                                    )
+                                                    obs_id_col = "mouse_id", contrast_col = "activity", other_metadata = "strain",
+                                                    var_threshold = sPCA_var_goal , first_pheno_col = 6,
+                                                    spca_color_var = "locomotion", spca_color_palette = strain_delta_loco.colors,
+                                                    sPLSDA_color_var = "activity", sPLSDA_color_palette = strain_delta_loco_sPLSDA.colors
+)
 #sPLSDA figures
 print_fixed_panel_size(sPCA_strain_deltas_activity$fig_splsda_scatter, "results/preprint_figures/sPLS-DA_plots/deltas/all_mice_activity_sPLSDA_loco_color.pdf", sPLSDA.width, sPLSDA.height)
 
@@ -380,25 +381,25 @@ print_fixed_panel_size(sPCA_strain_deltas_activity$fig_splsda_scatter, "results/
 
 #Include Activity level factor to the data.nextflow df
 data.nextflow.all_imputed.with_activity <- data.nextflow.all_imputed |>   mutate(activity = case_when(
-    strain == "129S1/SvlmJ" ~ "Low", 
-    strain == "A/J" ~ "Low",
-    strain == "AKR/J" ~ "Low",
-    strain == "BALB/cJ" ~ "Low",
-    strain == "C57BL/6J" ~ "High",
-    strain == "CAST/EiJ" ~ "High",
-    strain == "DBA/2J" ~ "High",
-    strain == "NOD/ShiLtJ" ~ "High",
-    strain == "SWR/J" ~ "High"
-  )) %>% 
+  strain == "129S1/SvlmJ" ~ "Low", 
+  strain == "A/J" ~ "Low",
+  strain == "AKR/J" ~ "Low",
+  strain == "BALB/cJ" ~ "Low",
+  strain == "C57BL/6J" ~ "High",
+  strain == "CAST/EiJ" ~ "High",
+  strain == "DBA/2J" ~ "High",
+  strain == "NOD/ShiLtJ" ~ "High",
+  strain == "SWR/J" ~ "High"
+)) %>% 
   relocate(activity)
 
 
 #### sPCA analysis for high activity mice
 sPCA_high_activity_mice <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed.with_activity |> filter(activity == "High"), 
-                                                 obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
-                                                 var_threshold = sPCA_var_goal , first_pheno_col = 7,
-                                                 spca_color_var = "tx", spca_color_palette = withdrawal_colors,
-                                                 sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
+                                                obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
+                                                var_threshold = sPCA_var_goal , first_pheno_col = 7,
+                                                spca_color_var = "tx", spca_color_palette = withdrawal_colors,
+                                                sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
 high_activity_loocv <- loocv(sPCA_high_activity_mice$model_sPLSDA, reference_group = "10-50_1/day")
 high_activity_loocv$fig_conf_matrix <- high_activity_loocv$fig_conf_matrix +
   ggplot2::scale_x_discrete(limits = dose_order, labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal")) +
@@ -424,10 +425,10 @@ write.csv(high_activity_loocv$performance_summary, "results/preprint_figures/sPL
 
 #### sPCA analysis for low activity mice
 sPCA_low_activity_mice <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed.with_activity |> filter(activity == "Low"), 
-                                             obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
-                                             var_threshold = sPCA_var_goal , first_pheno_col = 7,
-                                             spca_color_var = "tx", spca_color_palette = withdrawal_colors,
-                                             sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
+                                               obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
+                                               var_threshold = sPCA_var_goal , first_pheno_col = 7,
+                                               spca_color_var = "tx", spca_color_palette = withdrawal_colors,
+                                               sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
 
 low_activity_loocv <- loocv(sPCA_low_activity_mice$model_sPLSDA, reference_group = "10-50_1/day")
 low_activity_loocv$fig_conf_matrix <- low_activity_loocv$fig_conf_matrix +
@@ -454,10 +455,10 @@ write.csv(low_activity_loocv$performance_summary, "results/preprint_figures/sPLS
 
 #----MODELS:    All mouse sPLSDA with tx as shape and strain as color----
 sPCA_all_mice.tx_shape_strain_color_sPLSDA <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed, obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
-                                   var_threshold = sPCA_var_goal , first_pheno_col = 6,
-                                   spca_color_var = "tx", spca_color_palette = withdrawal_colors,
-                                   sPLSDA_color_var = "strain", sPLSDA_color_palette = strain_delta.colors,
-                                   sPLSDA_shape_var = "tx", sPLSDA_shape_values = tx_shapes)
+                                                                   var_threshold = sPCA_var_goal , first_pheno_col = 6,
+                                                                   spca_color_var = "tx", spca_color_palette = withdrawal_colors,
+                                                                   sPLSDA_color_var = "strain", sPLSDA_color_palette = strain_delta.colors,
+                                                                   sPLSDA_shape_var = "tx", sPLSDA_shape_values = tx_shapes)
 
 #sPLSDA figures
 print_fixed_panel_size(sPCA_all_mice.tx_shape_strain_color_sPLSDA$fig_splsda_scatter,
@@ -485,8 +486,8 @@ list.files(
 #This is the feature set with the most removed features, and therefore ensures that there are no
 # features in one model that are not in another, which would prevent comparison of model performance
 models <- list(All = sPCA_all_mice$model_sPLSDA,
-     High = sPCA_high_activity_mice$model_sPLSDA,
-     Low = sPCA_low_activity_mice$model_sPLSDA)
+               High = sPCA_high_activity_mice$model_sPLSDA,
+               Low = sPCA_low_activity_mice$model_sPLSDA)
 
 
 strains <- data.frame(strains = unique(data.nextflow.all_imputed$strain)) |> 
@@ -499,12 +500,12 @@ for(i in 1:nrow(strains)){
   
   df <- data.nextflow.all_imputed.with_activity |> 
     filter(strain == strain_name)
-
+  
   sPCA_loop <- sPCA_sPLSDA_by_group(df, obs_id_col = "network_filename", 
-                                     contrast_col = "tx", other_metadata = "strain",
-                                     var_threshold = sPCA_var_goal , first_pheno_col = 7,
-                                     sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors,
-                                     spca_color_var = "tx", spca_color_palette = withdrawal_colors)
+                                    contrast_col = "tx", other_metadata = "strain",
+                                    var_threshold = sPCA_var_goal , first_pheno_col = 7,
+                                    sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors,
+                                    spca_color_var = "tx", spca_color_palette = withdrawal_colors)
   temp.model <- list(sPCA_loop$model_sPLSDA)
   names(temp.model) <- paste(strain_name)
   models <- c(models, temp.model)
@@ -552,26 +553,38 @@ for(i in 1:length(models)){
     )
     
     #Summarize the findings within one model to group comparison
-    model.acc <- data.frame(
-      model         = paste(names(models[i])),
-      strain        = paste(names(models[j])), 
-      accuracy      = cm[["overall"]][["Accuracy"]],
-      sensitivity   = cm$byClass["Sensitivity"],
-      specificity   = cm$byClass["Specificity"],
-      f1            = cm$byClass["F1"]
-    )
+    if(names(models[j]) != names(models[i])){
+      model.acc <- data.frame(
+        model         = paste(names(models[i])),
+        strain        = paste(names(models[j])), 
+        accuracy      = cm[["overall"]][["Accuracy"]],
+        sensitivity   = cm$byClass["Sensitivity"],
+        specificity   = cm$byClass["Specificity"],
+        f1            = cm$byClass["F1"]
+      )
+    }else{
+      model.acc <- data.frame(
+        model         = paste(names(models[i])),
+        strain        = paste(names(models[j])), 
+        accuracy      = 0,
+        sensitivity   = 0,
+        specificity   = 0,
+        f1            = 0
+      )
+    }
+    
     
     if(is.null(model.loop)){
       model.loop <- model.acc
     }else{model.loop <- rbind(model.loop, model.acc)}
   }
-    
+  
   if(is.null(cross_group_model_performance)){
     cross_group_model_performance <- model.loop
   }else{cross_group_model_performance <- rbind(cross_group_model_performance, model.loop)}
   
 }
-  
+
 
 #----MODEL PERFORMANCE:     Create a heatmap comparing model performance----
 
@@ -642,8 +655,10 @@ plot_cross_group_heatmap <- function(df, measure, cell_size = 8, numbers = FALSE
 
 # Color scale
 col_fun <- colorRamp2(
-  c(0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
-  c("#1b0033", "#5e3c99", "#4575b4", "#91bfdb", "#ffffbf", "#fee090", "#fc8d59", "#d73027")
+  c(0, 0.1, 0.2, 0.3, 0.4, 0.5, 
+    0.8, 0.9, 1.0),
+  c("#FFFFFF", "#F5FAFD", "#EEF6FB", "#D6EDF7", "#B8DEF0", "#89C4E1", 
+    "#1F6FAE", "#123F7A", "#08306B")
 )
 
 #Plot the figures

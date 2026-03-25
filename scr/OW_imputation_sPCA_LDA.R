@@ -509,6 +509,28 @@ for(i in 1:nrow(strains)){
   models <- c(models, temp.model)
 }
 
+# Build a lookup of LOO-CV self-performance metrics, keyed by model name.
+# The compiled CSV is written at lines 466-479, immediately before this section.
+loocv_compiled <- read.csv(
+  "results/preprint_figures/sPLS-DA_plots/conf_matrix/compiled_conf_matrix_summary.csv",
+  stringsAsFactors = FALSE
+)
+
+loocv_self_lookup <- stats::setNames(
+  lapply(seq_len(nrow(loocv_compiled)), function(k) loocv_compiled[k, ]),
+  loocv_compiled$strain
+)
+
+# Helper: translate model list name -> compiled CSV strain key
+loocv_key <- function(model_name) {
+  switch(model_name,
+    "All"  = "all_mice",
+    "High" = "high_activity",
+    "Low"  = "low_activity",
+    gsub("/", "", model_name)   # strain names: remove "/" (e.g. "129S1/SvlmJ" -> "129S1SvlmJ")
+  )
+}
+
 cross_group_model_performance <- NULL
 
 for(i in 1:length(models)){
@@ -551,7 +573,8 @@ for(i in 1:length(models)){
     )
     
     #Summarize the findings within one model to group comparison
-    model.acc <- data.frame(
+    if(names(models[j]) != names(models[i])){
+      model.acc <- data.frame(
       model         = paste(names(models[i])),
       strain        = paste(names(models[j])), 
       accuracy      = cm[["overall"]][["Accuracy"]],
@@ -559,6 +582,19 @@ for(i in 1:length(models)){
       specificity   = cm$byClass["Specificity"],
       f1            = cm$byClass["F1"]
     )
+    }else{
+      # Self-comparison: use LOO-CV metrics (no data leakage) instead of zeroing out
+      self_row <- loocv_self_lookup[[ loocv_key(names(models[i])) ]]
+      model.acc <- data.frame(
+        model       = names(models[i]),
+        strain      = names(models[j]),
+        accuracy    = self_row$accuracy,
+        sensitivity = self_row$recall,       # recall == sensitivity
+        specificity = self_row$specificity,
+        f1          = self_row$f_beta        # f_beta == F1 (beta = 1)
+      )
+    }
+    
     
     if(is.null(model.loop)){
       model.loop <- model.acc
@@ -641,8 +677,10 @@ plot_cross_group_heatmap <- function(df, measure, cell_size = 8, numbers = FALSE
 
 # Color scale
 col_fun <- colorRamp2(
-  c(0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
-  c("#1b0033", "#5e3c99", "#4575b4", "#91bfdb", "#ffffbf", "#fee090", "#fc8d59", "#d73027")
+  c(0, 0.1, 0.2, 0.3, 0.4, 0.5, 
+    0.8, 0.9, 1.0),
+  c("#FFFFFF", "#F5FAFD", "#EEF6FB", "#D6EDF7", "#B8DEF0", "#89C4E1", 
+    "#1F6FAE", "#123F7A", "#08306B")
 )
 
 #Plot the figures
