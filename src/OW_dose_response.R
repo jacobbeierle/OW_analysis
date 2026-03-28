@@ -1,80 +1,88 @@
-#Code written by Jake for Opioid withdrawal analysis
+# OW_dose_response.R
+# Dose-response sPCA / sPLS-DA analysis and ordinal regression modelling for
+# the opioid withdrawal preprint.
+#
+# Workflow:
+#   1. Setup          — libraries, working directory, analysis parameters
+#   2. Data import    — raw Nextflow output; label baseline sessions as "Naive"
+#   3. 3-dose / 4-strain analysis — all-mice and strain-specific sPCA / sPLS-DA
+#   4. B6J dose-response — 4-dose (Naive, Acute, Low, High) and 3-dose designs
+#   5. Ordinal regression — regularized CLM with LOO-CV, RPS skill score, latent
+#                           variable diagrams; one run per strain / dose design
 
-#----SETUP:     Load libraries, set working directory,and functions----
+
+# =============================================================================
+# Setup: Libraries, working directory, parameters
+# =============================================================================
+
 library(tidyverse)
-library(gtable)
 library(grid)
 library(janitor)
-library(roxygen2)
 library(mixOmics)
-library(VennDiagram)
 library(RColorBrewer)
-library(ComplexHeatmap)
-library(circlize)
 
-#library(sPCAjake)
-
-#Set working directory
 setwd("C:/Users/beierj/OneDrive - The Jackson Laboratory/Desktop/OW_preprint_analysis")
 
-#Jake's functions for OW project
-source("scr/OW_preprint_functions.R")
-source("scr/OW_package_functions.R")
+source("src/utils.R")
 
-#----SETUP:     Set variables and directories----
-
-#Set maximum % missing data and minimum number of not NA values for NA filtering
+# NA-filtering thresholds: c(max % missing per strain, min non-NA observations per strain).
 na.filtering.thresholds <- c(50, 3)
 
-#Set baseline variance for sPCA anlaysis
+# Minimum cumulative variance explained required before stopping sPCA component selection.
 sPCA_var_goal <- .925
 
-#Set dimensions for figures
+# Fixed panel dimensions (inches) for exported PDFs.
 sPCA.width <- 2.5
 sPCA.height <- 2.5
 
 sPLSDA.width <- 2.5
 sPLSDA.height <- 2.5
 
-#Set order for confusion matricies
+# Factor level order used when re-labelling confusion-matrix axes.
 dose_order <- c("Naive", "10-50_1/day", "20-100_2/day")
 
-#----SETUP:     Import, and clead data----
-#Import data and clean Nextflow names
-data.nextflow.raw <- read.csv("OW_final_nextflow_dataset.csv") %>% 
+
+# =============================================================================
+# Data Import
+# =============================================================================
+
+# Import raw Nextflow behavioral output and standardise column names.
+data.nextflow.raw <- read.csv("OW_final_nextflow_dataset.csv") %>%
   clean_names()
 
-#Subset data to just observations for final analysis
+# Label baseline sessions as "Naive" (identified by filename keyword).
 data.nextflow.raw$tx[grep("aseline", data.nextflow.raw$network_filename)] <- "Naive"
 
-#----SETUP:     3 doses, 4 strains:       Import, and clead data----
-#Filter only Naive and low chronic mice, remove fecal boli
-data.nextflow.3dose_4strains <- data.nextflow.raw %>% 
-  filter(tx == "Naive" | tx == "10-50_1/day" | tx == "20-100_2/day") %>% 
+
+# =============================================================================
+# 3 Doses, 4 Strains: Data Filtering and Imputation
+# =============================================================================
+
+# Retain only the 3-dose design (Naive, Low, High) for the four strains used in
+# the multi-strain dose-response comparison.
+data.nextflow.3dose_4strains <- data.nextflow.raw %>%
+  filter(tx == "Naive" | tx == "10-50_1/day" | tx == "20-100_2/day") %>%
   filter( (inter_inj == 30 & tx == "Naive") | inter_inj == 120 ) %>%
-  filter(strain == "129S1/SvlmJ" | strain =="BALB/cJ" | strain == "C57BL/6J" | strain == "DBA/2J") %>% 
-  dplyr::select(!x0:x149) %>% 
+  filter(strain == "129S1/SvlmJ" | strain =="BALB/cJ" | strain == "C57BL/6J" | strain == "DBA/2J") %>%
+  dplyr::select(!x0:x149) %>%
   dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))
 
-
-#----SETUP:     3 doses, 4 strains:       All Mice: Generating sPCA and sPLSDA dataframes----
-#   Removing features with too many NAs
-#   Imputing missing data
-#   Imputing missing mice (i.e. missing Naive or Withdrawal observations)
-
-# Summarize NA count and percent by strain for each column
-na_summary.all_strains <- make_na_summary(data.nextflow.3dose_4strains, by_strain = TRUE) %>% 
+# Flag features that exceed missing-data thresholds in any strain, then drop them.
+na_summary.all_strains <- make_na_summary(data.nextflow.3dose_4strains, by_strain = TRUE) %>%
   filter_na_summary(na.filtering.thresholds)
 
-#Remove features that did not pass NA thresholds for appropriate imputation
-data.nextflow.all <- data.nextflow.3dose_4strains %>% 
+data.nextflow.all <- data.nextflow.3dose_4strains %>%
   dplyr::select(-c(na_summary.all_strains$feature))
 
-#Median impute by strain and tx
+# Fill remaining NAs with the within-strain, within-treatment median.
 data.nextflow.all_imputed <- median_imputation_by_strain_and_tx(data.nextflow.all)
 write.csv(data.nextflow.all_imputed, "results/dose_response_all_mice_imputed.csv", row.names = FALSE)
 
-#----MODELS:    3 doses, 4 strains:       All Mice: create sPCA sPLSDA figures----
+
+# =============================================================================
+# 3 Doses, 4 Strains: All-Mice sPCA / sPLS-DA Model
+# =============================================================================
+
 sPCA_all_mice.3dose_4strains <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed, obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
                                       var_threshold = sPCA_var_goal , first_pheno_col = 6,
                                       sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_dose_response_colors,
@@ -108,42 +116,44 @@ print_fixed_panel_size(all_mice_loocv.3dose_4strains$fig_conf_matrix, "results/p
 write.csv(all_mice_loocv.3dose_4strains$performance_summary, "results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/conf_matrix/all_mice_sPLS-DA_loocv_summary.csv", row.names = FALSE)
 
 
-#----MODELS:    3 doses, 4 strains:       Strain specific: Generating sPCA and sPLSDA figures----
-#   Subest data frame for each strain, then...
-#     Remove features with too many NAs
-#     Impute missing data
-#     Impute missing mice (i.e. missing Naive or Withdrawal observations)
+# =============================================================================
+# 3 Doses, 4 Strains: Strain-Specific sPCA / sPLS-DA Models
+# =============================================================================
+
+# For each strain the NA filter and imputation are re-run on the strain subset
+# independently. strain_specific_removed_feats accumulates the dropped features
+# across all strains for downstream inspection.
 
 strains<- data.frame(
   strains = unique(data.nextflow.3dose_4strains$strain)
 )
 
 strain_specific_removed_feats <- c()
-models.3dose_4strains <- NULL
+
 for(i in 1:length(unique(strains$strains))){
   strain_name <- strains$strains[i]
   clean_strain <- gsub("/", "", strain_name)
-  
+
   # Summarize NA count and percent by strain for each column
-  na_summary.strain_specific <- data.nextflow.3dose_4strains %>% 
-    filter(strain == strain_name) %>% 
-    make_na_summary() %>% 
+  na_summary.strain_specific <- data.nextflow.3dose_4strains %>%
+    filter(strain == strain_name) %>%
+    make_na_summary() %>%
     filter_na_summary(na.filtering.thresholds)
-  
+
   temp <- data.frame(strain = rep(strain_name, nrow(na_summary.strain_specific)),
                      feature = na_summary.strain_specific$feature)
   strain_specific_removed_feats <- rbind(strain_specific_removed_feats, temp)
-  
+
   #Remove features that did not pass NA thresholds for appropriate imputation
-  data.nextflow.strain_specific <- data.nextflow.3dose_4strains %>% 
-    filter(strain == strain_name) %>% 
+  data.nextflow.strain_specific <- data.nextflow.3dose_4strains %>%
+    filter(strain == strain_name) %>%
     dplyr::select(-c(na_summary.strain_specific$feature))
-  
+
   #Median impute by strain and tx
   data.nextflow.strain_specific_imputed <- median_imputation_by_strain_and_tx(data.nextflow.strain_specific)
   write.csv(data.nextflow.strain_specific_imputed, paste0("results/", clean_strain, "dose_response_imputed.csv"), row.names = FALSE)
-  
-  #All Mice: Preparing data frames
+
+  # Run sPCA / sPLS-DA for this strain
   sPCA_strain_specific.3dose_4strains <- sPCA_sPLSDA_by_group(data.nextflow.strain_specific_imputed, obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
                                             var_threshold = sPCA_var_goal , first_pheno_col = 6,
                                             sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_dose_response_colors,
@@ -152,15 +162,15 @@ for(i in 1:length(unique(strains$strains))){
   strain_specific_loocv.3dose_4strains$fig_conf_matrix <- strain_specific_loocv.3dose_4strains$fig_conf_matrix +
     ggplot2::scale_x_discrete(limits = dose_order, labels = c("Naive" = "Baseline", "10-50_1/day" = "Low", "20-100_2/day" = "High")) +
     ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Low", "20-100_2/day" = "High"))
-  
-  
+
+
   #sPCA figures
   print_fixed_panel_size(sPCA_strain_specific.3dose_4strains$fig_spca_scatter, paste0("results/preprint_figures/dose_response/3dose_4strains/sPCA_plots/", clean_strain, "_sPCA.pdf"), sPCA.width, sPCA.height)
   print_fixed_panel_size(sPCA_strain_specific.3dose_4strains$fig_spca_explained_var, paste0("results/preprint_figures/dose_response/3dose_4strains/sPCA_plots/", clean_strain, "_PC_var_explained.pdf"))
   #sPCA tables
   write.csv(sPCA_strain_specific.3dose_4strains$df_spca_scores, paste0("results/preprint_figures/dose_response/3dose_4strains/sPCA_plots/", clean_strain, "_PC_values.csv"), row.names = FALSE)
   write.csv(sPCA_strain_specific.3dose_4strains$df_spca_feature_loadings, paste0("results/preprint_figures/dose_response/3dose_4strains/sPCA_plots/", clean_strain, "_PC_feature_loadings.csv"))
-  
+
   #sPLSDA figures
   print_fixed_panel_size(sPCA_strain_specific.3dose_4strains$fig_splsda_scatter, paste0("results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/", clean_strain, "_tx_sPLS-DA.pdf"), sPLSDA.width, sPLSDA.height)
   print_fixed_panel_size(sPCA_strain_specific.3dose_4strains$fig_splsda_ld1_loadings, paste0("results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/", clean_strain, "_tx_sPLS-DA_LD1_loadings.pdf"), width = 20)
@@ -170,59 +180,56 @@ for(i in 1:length(unique(strains$strains))){
   #LOOCV confusion matrix
   print_fixed_panel_size(strain_specific_loocv.3dose_4strains$fig_conf_matrix, paste0("results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/conf_matrix/", clean_strain,"_sPLS-DA_conf_matrix.pdf"), 3, 3)
   write.csv(strain_specific_loocv.3dose_4strains$performance_summary, paste0("results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/conf_matrix/", clean_strain,"_loocv_summary.csv"), row.names = FALSE)
-  
-  
+
 }
 
-#----SUMMARIZE: 3 doses, 4 strains:                   Compile LOOCV summaries----
+
+# =============================================================================
+# 3 Doses, 4 Strains: Compile LOOCV Summaries
+# =============================================================================
+
 list.files(
   path = "results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/conf_matrix/",
   pattern = ".+loocv_summary\\.csv",
   full.names = TRUE
-) %>% 
-  read_csv(id = "strain") %>% 
+) %>%
+  read_csv(id = "strain") %>%
   mutate(strain = str_remove(strain, "_loocv_summary.csv"),
-         strain = str_remove(strain, "results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/conf_matrix/")) |> 
+         strain = str_remove(strain, "results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/conf_matrix/")) |>
   mutate(strain = factor(strain, levels = c(
     "all_mice", "high_activity", "low_activity",
     sort(setdiff(unique(strain), c("all_mice", "high_activity", "low_activity")))
   ))) %>%
-  arrange(strain) |> 
+  arrange(strain) |>
   write.csv("results/preprint_figures/dose_response/3dose_4strains/sPLS-DA_plots/conf_matrix/compiled_dose_response_conf_matrix_summary.csv", row.names = FALSE)
 
 
+# =============================================================================
+# B6J Only, 4 Doses: Data Filtering and Imputation
+# =============================================================================
 
-
-
-#----SETUP:     B6J only, all doses:       Import, and clean data----
-#Filter only Naive and low chronic mice, remove fecal boli
-data.nextflow.B6J_all_doses <- data.nextflow.raw %>% 
-  filter(strain == "C57BL/6J") %>% 
+# C57BL/6J-only subset including all four dose conditions (Naive, Acute, Low, High).
+data.nextflow.B6J_all_doses <- data.nextflow.raw %>%
+  filter(strain == "C57BL/6J") %>%
   filter( (inter_inj == 30 & tx == "Naive") | inter_inj == 120 ) %>%
-  dplyr::select(!x0:x149) %>% 
+  dplyr::select(!x0:x149) %>%
   dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))
 
-
-
-#----SETUP:     B6J only, all doses:      Generating sPCA and sPLSDA dataframes----
-#   Removing features with too many NAs
-#   Imputing missing data
-#   Imputing missing mice (i.e. missing Naive or Withdrawal observations)
-
-# Summarize NA count and percent by strain for each column
-na_summary.all_strains <- make_na_summary(data.nextflow.B6J_all_doses, by_strain = TRUE) %>% 
+# NA filtering and imputation for the 4-dose B6J dataset.
+na_summary.all_strains <- make_na_summary(data.nextflow.B6J_all_doses, by_strain = TRUE) %>%
   filter_na_summary(na.filtering.thresholds)
 
-#Remove features that did not pass NA thresholds for appropriate imputation
-data.nextflow.all <- data.nextflow.B6J_all_doses %>% 
+data.nextflow.all <- data.nextflow.B6J_all_doses %>%
   dplyr::select(-c(na_summary.all_strains$feature))
 
-#Median impute by strain and tx
 data.nextflow.all_imputed <- median_imputation_by_strain_and_tx(data.nextflow.all)
 write.csv(data.nextflow.all_imputed, "results/preprint_figures/dose_response/B6J/4doses/dose_response_B6J_4dose_imputed.csv", row.names = FALSE)
 
 
-#----MODELS:    B6J only, all doses:       All Mice: create sPCA sPLSDA figures----
+# =============================================================================
+# B6J Only, 4 Doses: sPCA / sPLS-DA Model
+# =============================================================================
+
 dose_order <- c("Naive", "Acute","10-50_1/day", "20-100_2/day")
 
 sPCA_all_mice.B6J_all_doses <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed, obs_id_col = "network_filename", contrast_col = "tx",
@@ -256,82 +263,38 @@ print_fixed_panel_size(all_mice_loocv.B6J_all_doses$fig_conf_matrix, "results/pr
 write.csv(all_mice_loocv.B6J_all_doses$performance_summary, "results/preprint_figures/dose_response/B6J/4doses/conf_matrix/all_mice_sPLS-DA_loocv_summary.csv", row.names = FALSE)
 
 
-# Extract all 3 variates
-scores <- data.frame(
-  sPCA_all_mice.B6J_all_doses$model_sPLSDA$variates$X[, 1:3]
-)
-scores$dose <- sPCA_all_mice.B6J_all_doses$model_sPLSDA$Y
+# =============================================================================
+# B6J Only, 3 Doses: Data Filtering and Imputation
+# =============================================================================
 
-# Centroids in 3D
-centroids <- scores %>%
-  group_by(dose) %>%
-  summarise(across(comp1:comp3, mean))
-
-low  <- centroids %>% filter(dose == "Naive") %>% dplyr::select(comp1:comp3) %>% unlist()
-high <- centroids %>% filter(dose == "20-100_2/day") %>% dplyr::select(comp1:comp3) %>% unlist()
-
-# Axis vector and normalization
-axis_vec <- high - low
-axis_vec <- axis_vec / sqrt(sum(axis_vec^2))
-
-# Center on low-dose centroid, then project
-centered <- sweep(as.matrix(scores[, paste0("comp", 1:3)]), 2, low)
-scores$behavior_score <- centered %*% axis_vec
-
-ggplot(scores, aes(dose, behavior_score, color = dose, fill = dose)) +
-  stat_summary(geom = "col") +
-  geom_jitter(height = 0, width = 0.15, alpha = .3, color = "black") +
-  stat_summary(geom = "errorbar", width = 0.5, color = "black" ) +
-  labs(y = "Withdrwawl Score",
-       x = NULL) +
-  theme_strain_deltas() +
-  theme(strip.text = element_text(size = rel(1.3), face = "bold"))
-
-
-#Stats on the figure
-model <- lm(scores$behavior_score ~ scores$dose)
-shapiro.test(residuals(model))
-aov.model <- aov(model)
-TukeyHSD(aov.model)
-
-
-
-
-#----SETUP:     B6J only, 3 doses:       Import, and clean data----
-#Filter only Naive and low chronic mice, remove fecal boli
-data.nextflow.B6J_3_doses <- data.nextflow.raw %>% 
-  filter(strain == "C57BL/6J") %>% 
+# C57BL/6J-only subset with the high-dose condition excluded (Naive, Acute, Low).
+data.nextflow.B6J_3_doses <- data.nextflow.raw %>%
+  filter(strain == "C57BL/6J") %>%
   filter( (inter_inj == 30 & tx == "Naive") | inter_inj == 120 ) %>%
   filter(tx != "20-100_2/day") %>%
-  dplyr::select(!x0:x149) %>% 
+  dplyr::select(!x0:x149) %>%
   dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))
 
-
-
-#----SETUP:     B6J only, all doses:      Generating sPCA and sPLSDA dataframes----
-#   Removing features with too many NAs
-#   Imputing missing data
-#   Imputing missing mice (i.e. missing Naive or Withdrawal observations)
-
-# Summarize NA count and percent by strain for each column
-na_summary.all_strains <- make_na_summary(data.nextflow.B6J_3_doses, by_strain = TRUE) %>% 
+# NA filtering and imputation for the 3-dose B6J dataset.
+na_summary.all_strains <- make_na_summary(data.nextflow.B6J_3_doses, by_strain = TRUE) %>%
   filter_na_summary(na.filtering.thresholds)
 
-#Remove features that did not pass NA thresholds for appropriate imputation
-data.nextflow.all <- data.nextflow.B6J_3_doses %>% 
+data.nextflow.all <- data.nextflow.B6J_3_doses %>%
   dplyr::select(-c(na_summary.all_strains$feature))
 
-#Median impute by strain and tx
 data.nextflow.all_imputed <- median_imputation_by_strain_and_tx(data.nextflow.all)
 write.csv(data.nextflow.all_imputed, "results/preprint_figures/dose_response/B6J/4doses/dose_response_B6J_3dose_imputed.csv", row.names = FALSE)
 
 
-#----MODELS:    B6J only, all doses:       All Mice: create sPCA sPLSDA figures----
+# =============================================================================
+# B6J Only, 3 Doses: sPCA / sPLS-DA Model
+# =============================================================================
+
 dose_order <- c("Naive", "Acute","10-50_1/day")
 
 sPCA_all_mice.B6J_all_doses <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed, obs_id_col = "network_filename", contrast_col = "tx",
                                                     var_threshold = sPCA_var_goal , first_pheno_col = 6,
-                                                    sPLSDA_color_var = "tx", sPLSDA_color_palette = B6J_withdrawal_dose_response_colors, 
+                                                    sPLSDA_color_var = "tx", sPLSDA_color_palette = B6J_withdrawal_dose_response_colors,
                                                     spca_color_var = "tx", spca_color_palette = B6J_withdrawal_dose_response_colors,
                                                     include_legend = FALSE)
 
@@ -360,83 +323,31 @@ print_fixed_panel_size(all_mice_loocv.B6J_all_doses$fig_conf_matrix, "results/pr
 write.csv(all_mice_loocv.B6J_all_doses$performance_summary, "results/preprint_figures/dose_response/B6J/acute_lowchronic/all_mice_sPLS-DA_loocv_summary.csv", row.names = FALSE)
 
 
-
-
-
-# Extract sPLS-DA scores (variates)
-scores <- data.frame(
-  comp1 = sPCA_all_mice.B6J_all_doses$model_sPLSDA$variates$X[, 1],
-  comp2 = sPCA_all_mice.B6J_all_doses$model_sPLSDA$variates$X[, 2],
-  dose  = sPCA_all_mice.B6J_all_doses$model_sPLSDA$Y
-)
-
-
-# Compute centroids per dose group
-centroids <- scores %>%
-  group_by(dose) %>%
-  summarise(c1 = mean(comp1), c2 = mean(comp2))
-
-# Define the axis vector (low dose → high dose)
-# Adjust factor levels to match your actual dose ordering
-low  <- centroids %>% filter(dose == "Naive")
-high <- centroids %>% filter(dose == "10-50_1/day")
-axis_vec <- c(high$c1 - low$c1, high$c2 - low$c2)
-
-# Normalize
-axis_vec <- axis_vec / sqrt(sum(axis_vec^2))
-
-# Project every sample onto this axis
-scores$behavior_score <- scores$comp1 * axis_vec[1] + scores$comp2 * axis_vec[2]
-
-
-scores$behavior_score <- scores$comp1 * axis_vec[1] + scores$comp2 * axis_vec[2]
-
-
-
-#----Plot and run statistics----
-p1 <- ggplot(scores, aes(dose, behavior_score, color = dose, fill = dose)) +
-  stat_summary(geom = "col") +
-  geom_jitter(height = 0, width = 0.15, alpha = .3, color = "black") +
-  stat_summary(geom = "errorbar", width = 0.5, color = "black" ) +
-  labs(y = "Withdrwawl Score",
-       x = NULL) +
-  theme_strain_deltas() +
-  scale_color_manual(values = B6J_withdrawal_dose_response_colors) +
-  scale_fill_manual(values = B6J_withdrawal_dose_response_colors) +
-  theme(strip.text = element_text(size = rel(1.3), face = "bold")) +
-  scale_x_discrete(limits = dose_order, labels = c("Naive" = "Baseline", "Acute" = "Low", "10-50_1/day" = "High"))
-
-#p1
-
-print_fixed_panel_size(p1, "results/preprint_figures/dose_response/B6J/acute_lowchronic/withdrawal_score_panel.pdf", 1, 3)
-
-
-
-#Stats on the figure
-model <- lm(scores$behavior_score ~ scores$dose)
-shapiro.test(residuals(model))
-aov.model <- aov(model)
-TukeyHSD(aov.model)
-
-
-
-
-#----OR MODELLING: Regularized Ordinal Regression (Cumulative Link Models)----
-#   For each of the 4 strains, fits a regularized cumulative link model (CLM)
-#   using proportional-odds logistic regression with lasso penalty (ordinalNet).
-#   Leave-one-out cross-validation (LOO-CV) guards against overfitting when
-#   features >> observations.  Outputs per strain:
-#     - OR_linear_predictor_scores.pdf  (continuous ordinal score per sample)
-#     - OR_feature_weights.pdf / .csv   (non-zero lasso coefficients)
-#     - OR_conf_matrix.pdf              (LOO-CV confusion matrix, loocv_multiclass style)
-#     - OR_loocv_summary.csv            (per-class + overall performance metrics)
+# =============================================================================
+# Ordinal Regression: Regularized Cumulative Link Models (CLM)
+# =============================================================================
 #
-#   C57BL/6J is run twice:
-#     C57BL6J/3dose/   — same 3 doses shared by all strains
-#     C57BL6J/4dose/   — full 4-dose design (Naive, Acute, Low, High)
+# For each strain / dose design, fits a regularized CLM using proportional-odds
+# logistic regression with lasso penalty (ordinalNet). LOO-CV guards against
+# overfitting when features >> observations. The pipeline is split into three
+# functions to allow figure styles to be updated without re-running the slow fit:
+#   run_or_pipeline()  — fit the model, run LOO-CV, compute RPS; return results list
+#   build_or_figures() — build all ggplot objects from a results list
+#   save_or_outputs()  — write PDFs and CSVs to disk
+#
+# Outputs per strain / design:
+#   OR_linear_predictor_scores.pdf  — continuous ordinal score per sample
+#   OR_feature_weights.pdf / .csv   — non-zero lasso coefficients
+#   OR_conf_matrix.pdf              — LOO-CV confusion matrix
+#   OR_loocv_summary.csv            — per-class + overall performance metrics
+#   OR_rps_summary.csv / _per_obs   — Ranked Probability Score with bootstrap CI
+#
+# C57BL/6J is run twice:
+#   C57BL6J/3dose/ — same 3 doses shared by all strains
+#   C57BL6J/4dose/ — full 4-dose design (Naive, Acute, Low, High)
 
 library(ordinalNet)
-source("scr/utils.R")
+library(patchwork)
 
 # Dose levels and display labels for the two designs
 dose_levels_or_3dose <- c("Naive", "10-50_1/day", "20-100_2/day")
@@ -444,7 +355,7 @@ dose_levels_or_4dose <- c("Naive", "Acute", "10-50_1/day", "20-100_2/day")
 dose_labels_or_3dose <- c("Naive" = "Baseline", "10-50_1/day" = "Low", "20-100_2/day" = "High")
 dose_labels_or_4dose <- c("Naive" = "Baseline", "Acute" = "Acute", "10-50_1/day" = "Low", "20-100_2/day" = "High")
 
-or_base_path       <- "results/preprint_figures/dose_response/OR_modelling/"
+or_base_path       <- "../results/preprint_figures/dose_response/OR_modelling/"
 first_pheno_col_or <- 6   # columns 1-5 are metadata; features start at column 6
 
 # Helper: run the full CLM pipeline on a prepared feature matrix and save all outputs.
@@ -458,76 +369,121 @@ first_pheno_col_or <- 6   # columns 1-5 are metadata; features start at column 6
 run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
                              color_palette, out_path) {
 
-  # ---- Full-data scaling ----
+  # ---- Step 1: Full-data model fit ----
+  # Z-score all features so the lasso penalty penalises coefficients on a
+  # comparable scale. This full-data fit is used to (a) select the best lambda
+  # via AIC and (b) extract linear predictor scores for the final figures.
   X_scaled <- scale(X_raw)
 
-  # ---- Full regularized CLM (lasso, proportional-odds) ----
+  # Fit a proportional-odds cumulative logit model with L1 (lasso) penalty.
+  # alpha = 1 selects pure lasso; standardize = FALSE because we pre-scaled.
+  # ordinalNet fits models across a full regularization path; best_lambda_idx
+  # picks the lambda that minimises AIC.
   fit_or          <- ordinalNet(x = X_scaled, y = y_ord,
                                 family = "cumulative", link = "logit",
                                 alpha = 1, standardize = FALSE, maxiterOut = 500)
   best_lambda_idx <- which.min(fit_or$aic)
 
-  # ---- LOO-CV: rescale on each training fold to avoid data leakage ----
+  # ---- Step 2: Leave-one-out cross-validation (LOO-CV) ----
+  # Each iteration holds out one observation, re-scales the remaining N-1
+  # observations (to prevent data leakage from the held-out sample's mean/SD),
+  # re-fits the CLM on the training fold, and predicts the held-out observation.
+  # This yields unbiased per-observation predicted class probabilities.
   n_obs          <- nrow(X_raw)
-  loocv_preds    <- character(n_obs)
-  loocv_prob_mat <- matrix(0, nrow = n_obs, ncol = length(dose_levels))
+  loocv_preds    <- character(n_obs)          # predicted class label for each held-out obs
+  loocv_prob_mat <- matrix(0, nrow = n_obs,   # predicted P(Y=k) for each obs x dose level
+                           ncol = length(dose_levels))
 
   for (j in seq_len(n_obs)) {
+    # 2a. Partition: hold out observation j; the rest form the training fold.
     train_idx <- setdiff(seq_len(n_obs), j)
 
     X_tr_raw  <- X_raw[train_idx, , drop = FALSE]
     X_te_raw  <- X_raw[j,         , drop = FALSE]
 
+    # 2b. Compute training-fold mean and SD, then z-score both train and test
+    #     using the training-fold statistics (no test-set information leaks in).
     tr_center <- colMeans(X_tr_raw)
     tr_sd     <- apply(X_tr_raw, 2, sd)
-    nzsd      <- tr_sd > 0   # guard: drop columns with zero variance in this fold
+    nzsd      <- tr_sd > 0   # guard: drop zero-variance columns in this fold
 
     X_tr_s <- scale(X_tr_raw[, nzsd, drop = FALSE],
                     center = tr_center[nzsd], scale = tr_sd[nzsd])
     X_te_s <- scale(X_te_raw[, nzsd, drop = FALSE],
                     center = tr_center[nzsd], scale = tr_sd[nzsd])
 
+    # 2c. Fit the CLM on the training fold with the same lasso settings.
     fit_loo <- ordinalNet(x = X_tr_s, y = y_ord[train_idx],
                           family = "cumulative", link = "logit",
                           alpha = 1, standardize = FALSE, maxiterOut = 500)
+
+    # 2d. Use the same lambda index as the full-data fit (capped at the number
+    #     of lambdas the fold produced, in case the path is shorter).
     lam_idx <- min(best_lambda_idx, length(fit_loo$aic))
 
+    # 2e. Predict held-out observation: get P(Y=k) for each dose level, then
+    #     assign the class with the highest predicted probability.
     pred_probs_vec      <- as.numeric(predict(fit_loo, newx = X_te_s,
                                               whichLambda = lam_idx, type = "response"))
     loocv_prob_mat[j, ] <- pred_probs_vec
     loocv_preds[j]      <- dose_levels[which.max(pred_probs_vec)]
   }
 
+  # Convert LOO-CV predictions and true labels to factors for confusion matrix.
   loocv_preds  <- factor(loocv_preds,             levels = dose_levels)
   actual_doses <- factor(as.character(y_ord),      levels = dose_levels)
 
-  # ---- Ranked Probability Score (RPS) ----
-  # type="response" returns P(Y=k); cumsum converts to cumulative P(Y<=k) for k=1..K-1.
-  # RPS_i = mean((F_k - O_k)^2) over k=1..K-1, where O_k = 1 if true class <= k.
-  # Null model uses global marginal class proportions; skill = 1 - mean(RPS)/null_RPS.
+  # ---- Step 3: Ranked Probability Score (RPS) ----
+  # RPS measures how well the model's predicted probability distribution matches
+  # the true ordinal outcome. Unlike accuracy, RPS penalises predictions that
+  # are confidently wrong by *more than one rank* more heavily than near-misses,
+  # making it the natural proper scoring rule for ordinal data.
+  #
+  # For each observation the RPS is computed from cumulative distribution
+  # functions (CDFs):
+  #   F_pred(k) = P(Y <= k)  — predicted CDF from the LOO-CV predicted probs
+  #   O(k)      = 1{Y <= k}  — step-function CDF of the true class
+  #   RPS_i     = (1/(K-1)) * sum_{k=1}^{K-1} (F_pred(k) - O(k))^2
+  #
+  # The null model assumes every observation has the same CDF — the marginal
+  # class proportions in the training set — so its RPS reflects the baseline
+  # difficulty of the classification task.
+  #
+  # The RPS skill score = 1 - mean(RPS_model) / mean(RPS_null):
+  #   1.0 = perfect prediction; 0.0 = no better than the null; < 0 = worse.
+  # Bootstrap CIs (10 000 resamples) quantify uncertainty in the skill score.
+
   K_rps    <- length(dose_levels)
   true_idx <- as.integer(y_ord)   # ordered factor -> integer level indices (1, 2, 3, ...)
 
+  # 3a. Null-model CDF: cumulative marginal class proportions (same for every obs).
   null_props <- as.numeric(table(y_ord)[dose_levels]) / n_obs
   null_F     <- cumsum(null_props)[seq_len(K_rps - 1)]
 
+  # 3b. Per-observation RPS for both the model and the null.
   rps_obs      <- numeric(n_obs)
   null_rps_obs <- numeric(n_obs)
 
   for (j in seq_len(n_obs)) {
+    # Predicted CDF: cumulate the LOO-CV class probabilities up to category k.
     F_pred  <- cumsum(loocv_prob_mat[j, ])[seq_len(K_rps - 1)]
+    # True CDF: step function that jumps from 0 to 1 at the true class index.
     O       <- as.integer(seq_len(K_rps - 1) >= true_idx[j])
+    # RPS = mean squared distance between predicted and true CDFs.
     rps_obs[j]      <- mean((F_pred - O)^2)
     null_rps_obs[j] <- mean((null_F  - O)^2)
   }
 
+  # 3c. Aggregate: mean RPS, null RPS, and skill score.
   mean_rps  <- mean(rps_obs)
   null_rps  <- mean(null_rps_obs)
   rps_skill <- 1 - mean_rps / null_rps
 
+  # 3d. Bootstrap 95% CI for the skill score (10 000 resamples of observation pairs).
   boot_rps <- bootstrap_rps_skill(rps_obs, null_rps_obs,
                                    B = 10000L, seed = 42L)
 
+  # 3e. Assemble summary tables.
   rps_summary <- data.frame(
     metric = c("mean_LOO_RPS", "null_RPS", "RPS_skill_score",
                "RPS_skill_CI_lower_2.5", "RPS_skill_CI_upper_97.5"),
@@ -541,37 +497,56 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
     rps         = round(rps_obs, 4)
   )
 
-  # ---- Linear predictor score per observation ----
-  # ordinalNet parameterization: logit P(Y <= k) = theta_k + eta, eta = X*beta.
-  # Higher eta therefore means LOWER dose category (Naive). Negate to obtain
-  # eta' = -X*beta so that higher eta' -> higher dose category (more intuitive).
-  # Thresholds theta_k mark category boundaries at eta' = theta_k (increasing
-  # left-to-right) and their labels remain correct without further adjustment.
+  # ---- Step 4: Linear predictor score per observation ----
+  # The CLM decomposes each observation's predicted outcome into a single
+  # continuous "latent withdrawal score" (the linear predictor eta) plus a set
+  # of threshold parameters that partition the latent axis into ordinal classes.
+  #
+  # ordinalNet parameterization:
+  #   logit P(Y <= k) = theta_k + eta,  where eta = X * beta
+  #
+  # Under this sign convention, higher eta pushes probability mass toward the
+  # LOWEST class (Naive). To make the score more intuitive (higher = more
+  # withdrawal-like), we negate: eta' = -(X * beta).
+  #
+  # The coefficient vector returned by ordinalNet has (K-1) threshold intercepts
+  # (theta_1, ..., theta_{K-1}) followed by the feature coefficients (beta).
+  # We separate these below.
+
+  # 4a. Extract the full coefficient vector at the best-AIC lambda.
   K          <- nlevels(y_ord)
   coef_vec   <- as.numeric(coef(fit_or, whichLambda = best_lambda_idx))
+
+  # 4b. Separate thresholds (first K-1 values) from feature betas (remaining).
   thresholds <- coef_vec[seq_len(K - 1)]
   names(thresholds) <- paste0(dose_levels[-K], "|", dose_levels[-1])
-  beta_vec   <- coef_vec[K:length(coef_vec)]   # drop the K-1 threshold intercepts
+  beta_vec   <- coef_vec[K:length(coef_vec)]
   names(beta_vec) <- colnames(X_scaled)
 
+  # 4c. Compute the negated linear predictor for each observation.
   eta_scores <- -as.numeric(X_scaled %*% beta_vec)   # negated: higher = higher dose
   or_scores  <- data.frame(
     dose      = factor(as.character(y_ord), levels = dose_levels),
     eta_score = eta_scores
   )
 
-  # ---- Feature weights table ----
+  # ---- Step 5: Feature weights table ----
+  # Retain only the non-zero lasso coefficients (features selected by the model)
+  # and sort by coefficient value for the loading bar plot.
   or_coef_df <- data.frame(feature = names(beta_vec), coefficient = beta_vec) %>%
     dplyr::filter(coefficient != 0) %>%
     dplyr::arrange(coefficient) %>%
     dplyr::mutate(feature = factor(feature, levels = feature))
 
-  # ---- LOO-CV confusion matrix data ----
+  # ---- Step 6: LOO-CV confusion matrix and performance metrics ----
+  # Cross-tabulate LOO-CV predicted vs. actual classes.
   conf_mat_or <- table(
     Predicted = factor(loocv_preds,  levels = dose_levels),
     Actual    = factor(actual_doses, levels = dose_levels)
   )
 
+  # Annotate each cell with raw count and column-wise percentage for the
+  # confusion-matrix tile plot.
   conf_df_or <- as.data.frame(conf_mat_or) %>%
     dplyr::group_by(Actual) %>%
     dplyr::mutate(
@@ -581,7 +556,9 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
     ) %>%
     dplyr::ungroup()
 
-  # ---- LOO-CV performance summary (mirrors loocv_multiclass structure) ----
+  # Compute per-class metrics (recall, specificity, precision, F1) and an
+  # overall summary row (macro-averaged recall/precision/F1, plus accuracy and
+  # balanced error rate). Mirrors the output structure of loocv_multiclass().
   or_per_class <- lapply(dose_levels, function(cls) {
     tp <- conf_mat_or[cls, cls]
     fp <- sum(conf_mat_or[cls, ]) - tp
@@ -638,17 +615,32 @@ build_or_figures <- function(res) {
   dose_labels <- res$dose_labels
   n_groups    <- res$n_groups
 
-  # ---- Figure 1: Ordinal regression score per observation ----
-  fig_scores <- ggplot(res$or_scores, aes(dose, eta_score,
-                                          color = dose, fill = dose)) +
-    stat_summary(geom = "col") +
-    geom_jitter(height = 0, width = 0.15, alpha = 0.3, color = "black") +
-    stat_summary(geom = "errorbar", width = 0.5, color = "black") +
-    labs(y = "Ordinal Regression Score", x = NULL) +
+  # Shared x limits for the latent diagram and score plot so they align when stacked.
+  # Matches the default x_pad = 1.5 used inside plot_or_latent_diagram().
+  x_lims <- c(min(res$eta_scores) - 1.5, max(res$eta_scores) + 1.5)
+
+  # ---- Figure 1: Ordinal regression score per observation (horizontal strip) ----
+  # Displayed horizontally so the eta' axis aligns with OR_latent_diagram when stacked.
+  fig_scores <- ggplot(res$or_scores, aes(x = eta_score, y = dose, color = dose)) +
+    geom_jitter(width = 0, height = 0.15, alpha = 0.6, size = 1.5) +
+    stat_summary(geom = "crossbar",
+                 fun = mean, fun.min = mean, fun.max = mean,
+                 width = 0.4, color = "black", linewidth = 0.5) +
+    labs(x = "Ordinal Regression Score", y = NULL) +
     theme_strain_deltas() +
+    theme(
+      axis.text.x  = element_blank(),          # remove x-axis tick labels
+      axis.ticks.x = element_blank(),          # remove x-axis tick marks
+      axis.text.y  = element_blank(),          # remove dose group labels on y-axis
+      axis.title.x = element_blank(),          # remove default bottom x title
+      plot.title   = element_text(            # reuse plot title slot as top axis label
+        hjust = 0.5, size = 11, face = "bold"
+      )
+    ) +
+    ggtitle("Ordinal Regression Score") +
     scale_color_manual(values = res$color_palette) +
-    scale_fill_manual(values  = res$color_palette) +
-    scale_x_discrete(limits = dose_levels, labels = dose_labels)
+    scale_y_discrete(limits = dose_levels, labels = dose_labels) +
+    scale_x_continuous(limits = x_lims)
 
   # ---- Figure 2: Feature weights (NULL when all coefficients are zero) ----
   fig_weights <- NULL
@@ -684,13 +676,44 @@ build_or_figures <- function(res) {
     ggplot2::scale_y_discrete(limits = rev(dose_levels), labels = dose_labels)
 
   # ---- Figure 4: Latent variable / threshold diagram ----
-  fig_latent <- plot_or_latent_diagram(res)
+  # x limits locked to x_lims so it aligns with fig_scores when stacked.
+  fig_latent <- plot_or_latent_diagram(res) +
+    ggplot2::scale_x_continuous(limits = x_lims) +
+    theme(legend.position = "none")
+
+  # ---- Figure 5: Combined latent + score (stacked, aligned x-axes) ----
+  # fig_latent_top: strip bottom x-axis since the score strip below provides the shared axis.
+  # fig_scores_bottom: restore x-axis ticks/labels; remove top title (redundant in combined).
+  fig_latent_top <- fig_latent +
+    ggplot2::theme(
+      axis.text.x  = ggplot2::element_blank(),
+      axis.ticks.x = ggplot2::element_blank(),
+      axis.title.x = ggplot2::element_blank(),
+      axis.line    = ggplot2::element_blank(),
+      axis.title.y = ggplot2::element_text(size = 21, face = "plain"),
+      panel.border = ggplot2::element_rect(fill = NA, color = "black", linewidth = 0.5),
+      plot.margin  = ggplot2::margin(5.5, 5.5, 0, 5.5)       # remove bottom gap
+    )
+
+  fig_scores_bottom <- fig_scores +
+    ggplot2::theme(
+      axis.text.x  = ggplot2::element_text(color = "black", size = 13),
+      axis.ticks.x = ggplot2::element_line(),
+      axis.title.x = ggplot2::element_text(size = 21, face = "plain"),
+      plot.title   = ggplot2::element_blank(),
+      plot.margin  = ggplot2::margin(0, 5.5, 5.5, 5.5)       # remove top gap
+    ) +
+    ggplot2::labs(x = "Latent Withdrawal Score")
+
+  fig_combined <- fig_latent_top / fig_scores_bottom +
+    patchwork::plot_layout(heights = c(2.25, 0.75), guides = "collect")
 
   list(
-    fig_scores  = fig_scores,
-    fig_weights = fig_weights,   # NULL if model produced no non-zero coefficients
-    fig_conf    = fig_conf,
-    fig_latent  = fig_latent
+    fig_scores   = fig_scores,
+    fig_weights  = fig_weights,   # NULL if model produced no non-zero coefficients
+    fig_conf     = fig_conf,
+    fig_latent   = fig_latent,
+    fig_combined = fig_combined
   )
 }
 
@@ -706,7 +729,7 @@ save_or_outputs <- function(res, figs) {
   # ---- PDFs ----
   print_fixed_panel_size(figs$fig_scores,
                          paste0(out_path, "OR_linear_predictor_scores.pdf"),
-                         2.5, 2.5)
+                         4, .5)
 
   if (!is.null(figs$fig_weights)) {
     print_fixed_panel_size(figs$fig_weights,
@@ -721,6 +744,11 @@ save_or_outputs <- function(res, figs) {
   print_fixed_panel_size(figs$fig_latent,
                          paste0(out_path, "OR_latent_diagram.pdf"),
                          4, 2.8)
+
+  grDevices::pdf(paste0(out_path, "OR_latent_score_combined.pdf"),
+                 width = 5, height = 4, bg = "transparent")
+  print(figs$fig_combined)
+  grDevices::dev.off()
 
   # ---- CSVs ----
   write.csv(res$or_coef_df,
@@ -737,7 +765,9 @@ save_or_outputs <- function(res, figs) {
 }
 
 
-#----MODELS:    OR compute (run once — LOO-CV is slow) ----
+# =============================================================================
+# Ordinal Regression: Compute (run once — LOO-CV is slow)
+# =============================================================================
 # Results are stored in or_results; file writing happens in the output section below.
 # To update figures without re-fitting: skip this section and re-run only the output loop.
 
@@ -754,7 +784,7 @@ for (i in seq_len(nrow(strains))) {
     or_strain_path <- paste0(or_base_path, clean_strain, "/")
   }
 
-  # Data prep: mirrors the strain-specific loop at lines 127-143
+  # Data prep: mirrors the strain-specific loop above
   na_summary.or_strain <- data.nextflow.3dose_4strains %>%
     filter(strain == strain_name) %>%
     make_na_summary() %>%
@@ -783,7 +813,7 @@ for (i in seq_len(nrow(strains))) {
 }
 
 # C57BL/6J 4-dose: re-applies NA filtering and imputation to data.nextflow.B6J_all_doses
-# (defined at line 199; still in scope but its imputed derivative was overwritten at line 325).
+# (defined above; still in scope but its imputed derivative was overwritten by the 3-dose section).
 or_b6j_path <- paste0(or_base_path, "C57BL6J/4dose/")
 
 na_summary.or_b6j <- make_na_summary(data.nextflow.B6J_all_doses, by_strain = TRUE) %>%
@@ -810,12 +840,19 @@ or_results[["C57BL6J_4dose"]] <- run_or_pipeline(
 )
 
 
-#----FIGURES:   OR build ggplot objects (re-run to update styles without re-fitting) ----
+# =============================================================================
+# Ordinal Regression: Build Figures
+# =============================================================================
+# Re-run this section (without re-fitting above) to update plot styles.
+
 or_figures <- lapply(or_results, build_or_figures)
 
 
-#----OUTPUTS:   OR write figures and CSVs (re-run independently to update figures) ----
+# =============================================================================
+# Ordinal Regression: Write Outputs
+# =============================================================================
+# Re-run this section independently to regenerate PDFs and CSVs from stored results.
+
 for (nm in names(or_results)) {
   save_or_outputs(or_results[[nm]], or_figures[[nm]])
 }
-
