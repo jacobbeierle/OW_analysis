@@ -302,7 +302,7 @@ make_na_summary <- function(df, by_strain = FALSE){
       dplyr::group_by(strain, tx) |>
       dplyr::summarise(
         n = dplyr::n(),
-        dplyr::across(distance_traveled:median_rearpaw, list(
+        dplyr::across(distance_traveled_150m:median_rearpaw_60m, list(
           n_na = ~sum(is.na(.)),
           n_not_na = ~sum(!is.na(.)),
           pct_na = ~round(mean(is.na(.)) * 100, 1)
@@ -317,7 +317,7 @@ make_na_summary <- function(df, by_strain = FALSE){
       dplyr::group_by(tx) |>
       dplyr::summarise(
         n = dplyr::n(),
-        dplyr::across(distance_traveled:median_rearpaw, list(
+        dplyr::across(distance_traveled_150m:median_rearpaw_60m, list(
           n_na = ~sum(is.na(.)),
           n_not_na = ~sum(!is.na(.)),
           pct_na = ~round(mean(is.na(.)) * 100, 1)
