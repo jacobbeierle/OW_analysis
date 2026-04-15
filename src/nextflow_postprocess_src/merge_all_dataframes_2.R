@@ -16,7 +16,7 @@ options(error = NULL) #helps with error handling in functions checking for direc
 ##If you are not using an R project, set your working directory
 
 #working.directory <- "C:\\Users\\beierj\\Desktop\\2025-04-09_NTG_C1-C5_Analysis"
-working.directory <- "C:\\Users\\beierj\\Desktop\\OW_preprint_analysis/"
+working.directory <- "C:\\Users\\beierj\\OneDrive - The Jackson Laboratory\\Desktop\\OW_preprint_analysis/"
 
 
 #Create functions--------------------------------------------------------------
@@ -189,6 +189,9 @@ nextflow_dataset.metadata_not_merged$FileName <- gsub("_trimmed.avi", "", nextfl
 nextflow_dataset.metadata_not_merged <- relocate(nextflow_dataset.metadata_not_merged, FileName)
 
 nextflow_dataset.metadata_not_merged$MouseID <- str_split_i(nextflow_dataset.metadata_not_merged$FileName, "_", i=1)
+
+#Zero-pad metadata MouseID to match the 6-digit format used in video filenames (e.g. 47961 -> 047961)
+metadata$MouseID <- str_pad(metadata$MouseID, width = max(nchar(nextflow_dataset.metadata_not_merged$MouseID), na.rm = TRUE), pad = "0")
 
 #Check that all mice in metadata are represented in dataset, and vice versa
 metadata.qc.check <- compare_NetworkFilenames(nextflow_dataset.metadata_not_merged$MouseID, metadata$MouseID)

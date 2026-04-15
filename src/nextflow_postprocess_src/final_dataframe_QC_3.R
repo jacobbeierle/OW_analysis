@@ -16,7 +16,7 @@ options(error = NULL) #helps with error handling in functions checking for direc
 
 #If you are not using an R project, set your working directory
 #working.directory <- "C:\\Users\\beierj\\Desktop\\2025-04-09_NTG_C1-C5_Analysis"
-working.directory <- "C:\\Users\\beierj\\Desktop\\OW_preprint_analysis/"
+working.directory <- "C:\\Users\\beierj\\OneDrive - The Jackson Laboratory\\Desktop\\OW_preprint_analysis/"
 
 
 ## Set some pithy project name to be appended to your curated dataset

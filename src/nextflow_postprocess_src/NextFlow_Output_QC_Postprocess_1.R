@@ -14,7 +14,7 @@ options(error = NULL) #helps with error handling in functions checking for direc
 #########################################################Set QC and other Values------------------------------------------------------------------
 
 ##Set your working directory
-working.directory <- "C:\\Users\\beierj\\Desktop\\OW_preprint_analysis"
+working.directory <- "C:\\Users\\beierj\\OneDrive - The Jackson Laboratory\\Desktop\\OW_preprint_analysis"
 #working.directory <- "C:\\Users\\beierj\\Desktop\\2025-10-29_OW_Pilot_V1-5_WS1-4"
 
 
@@ -44,6 +44,62 @@ directory_check_creation <- function(x){
   else{print(paste0("'/", substitute(x), "' already exists"))}
 }
 
+#Process gait CSV files into one-row-per-video dataframe
+process_gait <- function(gait_files) {
+  gait.raw <- read_csv(gait_files) |> select(-nextflow_version)
+  colnames(gait.raw)[1] <- "NetworkFilename"
+  gait.raw$NetworkFilename <- sub(".", "", gait.raw$NetworkFilename)
+
+  #Extract values repeated identically for each speed bin and reduce to one per video
+  gait.duplicated_data <- gait.raw |>
+    select(c(NetworkFilename, `Distance Traveled`, `Body Length`, Speed, `Speed Variance`)) |>
+    distinct(NetworkFilename, .keep_all = TRUE)
+
+  #Remove duplicated measures, keep speed-bin-specific data
+  gait.speed_bin_data <- gait.raw |>
+    select(!c(`Distance Traveled`, `Body Length`, Speed, `Speed Variance`))
+
+  #Remove variance measures from speed bins with fewer than 3 strides
+  gait.speed_bin_data[gait.speed_bin_data$`Stride Count` < 3, colnames(gait.speed_bin_data) %like% "Variance"] <- NA
+
+  #"Unmelt" non-duplicated data by speed bin
+  gait.speed_bin_data <- dcast(as.data.table(gait.speed_bin_data),
+                               formula = NetworkFilename ~ gait.speed_bin_data$'Speed Bin',
+                               value.var = colnames(gait.speed_bin_data)[3:ncol(gait.speed_bin_data)],
+                               sep = ".")
+
+  #Merge binned and duplicated measures
+  gait.merged <- merge(gait.duplicated_data, gait.speed_bin_data, by = "NetworkFilename")
+
+  #Zero-fill missing stride counts
+  for (sb in c("10", "15", "20", "25")) {
+    col <- paste0("Stride Count.", sb)
+    if (col %in% names(gait.merged)) {
+      gait.merged[is.na(gait.merged[[col]]), col] <- 0
+    }
+  }
+
+  #Remove Speed Bin cols
+  gait.merged <- select(gait.merged, !contains('Speed Bin'))
+
+  gait.merged
+}
+
+#Process morphometrics CSV files into a clean dataframe
+process_morphometrics <- function(morpho_files) {
+  morpho.raw <- read_csv(morpho_files) |>
+    relocate(NetworkFilename) |>
+    select(!c(nextflow_version))
+  morpho.raw$NetworkFilename <- sub(".", "", morpho.raw$NetworkFilename)
+  morpho.raw
+}
+
+#Suffix all columns except NetworkFilename with a time bin label
+suffix_columns <- function(df, suffix) {
+  nf_col <- which(names(df) == "NetworkFilename")
+  names(df)[-nf_col] <- paste0(names(df)[-nf_col], "_", suffix)
+  df
+}
 
 #Set working directory and create qc directory----------------------------------
 
@@ -80,13 +136,13 @@ qc.figs.dir <- file.path("qc", "qc_figs")
 #Process and Publish QC logs with success or failure annotated in a CSV-------------------------
 
 #read QC files in NextFlow_Output directory
-qc_log <- list.files(
+qc_files <- list.files(
               path = "NextFlow_Output/",
               pattern = "qc_batch_",
               full.names = TRUE,
-              recursive = TRUE
-              ) |> 
-          read_csv(id = "QC_file")
+              recursive = TRUE)
+qc_files <- qc_files[!grepl("All_groups", qc_files)]
+qc_log <- read_csv(qc_files, id = "QC_file")
 
 #Create subset of data failing QC measures
 
@@ -119,12 +175,13 @@ expected_videos <- distinct(expected_videos, NetworkFilename)
 
 
 #Process Fecal Boli Data and publish QC plots--------------------------------------------------------
-fecal_boli.raw <- list.files(
+fecal_boli_files <- list.files(
             path = "NextFlow_Output/",
             pattern = "fecal_boli.csv",
             recursive = TRUE,
-            full.names = TRUE) |> 
-  read_csv() |> 
+            full.names = TRUE)
+fecal_boli_files <- fecal_boli_files[!grepl("All_groups", fecal_boli_files)]
+fecal_boli.raw <- read_csv(fecal_boli_files) |>
   select(-nextflow_version)
 
 colnames(fecal_boli.raw)[1] <- "NetworkFilename"
@@ -215,67 +272,63 @@ write.csv(fecal_boli.raw, file.path(final.dataframes.dir, "fecal_boli_raw.csv"),
 
 #Process Gait Data--------------------------------------------------------------
 
-#Import Gait Data
-gait.raw <- list.files(
+#Get 150m gait files (per-cohort files, excluding binned data in All_groups)
+gait_files_150m <- list.files(
   path = "NextFlow_Output/",
   pattern = "gait.csv",
   full.names = TRUE,
-  recursive = TRUE) |> 
-  read_csv() |> 
-  select(-nextflow_version)
-colnames(gait.raw)[1] <- "NetworkFilename"
+  recursive = TRUE)
+gait_files_150m <- gait_files_150m[!grepl("All_groups", gait_files_150m)]
 
+#Process 150m gait data
+gait_150m <- process_gait(gait_files_150m)
 
-#Amend video path information to match other Nextflow outputs, making merging easier later
-gait.raw$NetworkFilename <- sub(".", "", gait.raw$NetworkFilename)
-
-#Check for missing data in Gait and QC files
-videos_with_all_gait_missing <- as.data.frame(setdiff(expected_videos$NetworkFilename, gait.raw$NetworkFilename))
+#QC checks for 150m gait
+videos_with_all_gait_missing <- as.data.frame(setdiff(expected_videos$NetworkFilename, gait_150m$NetworkFilename))
 colnames(videos_with_all_gait_missing) <- "NetworkFilename"
-gait_videos_missing_in_qc <- as.data.frame(setdiff(gait.raw$NetworkFilename, expected_videos$NetworkFilename))
+gait_videos_missing_in_qc <- as.data.frame(setdiff(gait_150m$NetworkFilename, expected_videos$NetworkFilename))
 colnames(gait_videos_missing_in_qc) <- "NetworkFilename"
+if(length(gait_videos_missing_in_qc!=0)){ gait_videos_missing_in_qc$gait <- 1 }
+if(length(videos_with_all_gait_missing!=0)){ videos_with_all_gait_missing$gait <- 1 }
 
-#Output warning and report CSV if files are missing in QC log, but present in Gait analysis
-if(length(gait_videos_missing_in_qc!=0)){
-  gait_videos_missing_in_qc$gait <- 1
-}
+#Suffix 150m columns
+gait_150m <- suffix_columns(gait_150m, "150m")
 
-if(length(videos_with_all_gait_missing!=0)){
-  videos_with_all_gait_missing$gait <- 1
-}
+#Process 30m gait data
+gait_30m <- process_gait("Nextflow_Output/All_groups/Binned_30m/gait.csv")
 
-#Extract values repeated identically for each time bin (i.e. the cols identified below) and reduce to one per video
-gait.duplicated_data <- gait.raw |> 
-  select(c(NetworkFilename, `Distance Traveled`, `Body Length`, Speed, `Speed Variance`)) |>
-  distinct(NetworkFilename, .keep_all = TRUE)
+#QC checks for 30m gait
+videos_with_gait_missing_30m <- as.data.frame(setdiff(expected_videos$NetworkFilename, gait_30m$NetworkFilename))
+colnames(videos_with_gait_missing_30m) <- "NetworkFilename"
+gait_videos_missing_in_qc_30m <- as.data.frame(setdiff(gait_30m$NetworkFilename, expected_videos$NetworkFilename))
+colnames(gait_videos_missing_in_qc_30m) <- "NetworkFilename"
+if(length(gait_videos_missing_in_qc_30m!=0)){ gait_videos_missing_in_qc_30m$gait_30m <- 1 }
+if(length(videos_with_gait_missing_30m!=0)){ videos_with_gait_missing_30m$gait_30m <- 1 }
 
-#Unmelt the data and add speed bin to col names
-#Remove duplicated measures handled above
-gait.speed_bin_data <- gait.raw |> 
-  select(!c(`Distance Traveled`, `Body Length`, Speed, `Speed Variance`))
+#Suffix 30m columns
+gait_30m <- suffix_columns(gait_30m, "30m")
 
-#Remove variance measures from speed bins with fewer than 3 strides
-#These do not make statistical sense to report
-gait.speed_bin_data[gait.speed_bin_data$`Stride Count` < 3, colnames(gait.speed_bin_data) %like% "Variance"] <- NA
+#Process 60m gait data
+gait_60m <- process_gait("Nextflow_Output/All_groups/Binned_60m/gait.csv")
 
-#"Unmelt" non-duplicated data by speed bin
-gait.speed_bin_data <-  dcast(as.data.table(gait.speed_bin_data),
-                              formula = NetworkFilename ~ gait.speed_bin_data$'Speed Bin', 
-                              value.var = colnames(gait.speed_bin_data)[3:(ncol(gait.speed_bin_data)-1)],
-                              sep = ".")
+#QC checks for 60m gait
+videos_with_gait_missing_60m <- as.data.frame(setdiff(expected_videos$NetworkFilename, gait_60m$NetworkFilename))
+colnames(videos_with_gait_missing_60m) <- "NetworkFilename"
+gait_videos_missing_in_qc_60m <- as.data.frame(setdiff(gait_60m$NetworkFilename, expected_videos$NetworkFilename))
+colnames(gait_videos_missing_in_qc_60m) <- "NetworkFilename"
+if(length(gait_videos_missing_in_qc_60m!=0)){ gait_videos_missing_in_qc_60m$gait_60m <- 1 }
+if(length(videos_with_gait_missing_60m!=0)){ videos_with_gait_missing_60m$gait_60m <- 1 }
 
-#Merge binned and duplicated measur1es
-gait.merged <- merge(gait.duplicated_data, gait.speed_bin_data, by = "NetworkFilename")
+#Suffix 60m columns
+gait_60m <- suffix_columns(gait_60m, "60m")
+
+#Merge all gait time bins into one row per video
+gait_all_bins <- gait_150m |>
+  full_join(gait_30m, by = "NetworkFilename") |>
+  full_join(gait_60m, by = "NetworkFilename")
 
 #Select all unique NetworkFilenames in the qc Log, and create empty rows unrepresented in the gait features
-gait.final <- merge(expected_videos, gait.merged, by = "NetworkFilename", all = TRUE)
-gait.final[is.na(gait.final$`Stride Count.10`) , 'Stride Count.10'] <- 0
-gait.final[is.na(gait.final$`Stride Count.15`) , 'Stride Count.15'] <- 0
-gait.final[is.na(gait.final$`Stride Count.20`) , 'Stride Count.20'] <- 0
-gait.final[is.na(gait.final$`Stride Count.25`) , 'Stride Count.25'] <- 0
-
-#Remove Speed bin cols, which are no longer useful
-gait.final <- select(gait.final, !contains('Speed Bin'))
+gait.final <- merge(expected_videos, gait_all_bins, by = "NetworkFilename", all = TRUE)
 
 #Check for gait rows with identical data (i.e. something went wrong in video recording)
 #This is used to output QC measures in the final portion of this script
@@ -286,12 +339,13 @@ write.csv(gait.final, file.path(final.dataframes.dir,"gait_final.csv"), row.name
 
 
 #Process JABS Feature Data NEEDS DEVELOPMENT------------------------------------
-JABS.features <- list.files(
+jabs_files <- list.files(
   path = "NextFlow_Output/",
   pattern = "features.csv",
   recursive = TRUE,
-  full.names = TRUE) |> 
-  read_csv() |> 
+  full.names = TRUE)
+jabs_files <- jabs_files[!grepl("All_groups", jabs_files)]
+JABS.features <- read_csv(jabs_files) |>
   select(-nextflow_version)
 colnames(JABS.features)[1] <- "NetworkFilename"
 
@@ -325,38 +379,66 @@ write.csv(JABS.features, file.path(final.dataframes.dir, "JABS_features_final.cs
 
 
 #Process morphometrics feature data---------------------------------------------
-morpho.raw <- list.files(
+
+#Get 150m morphometrics files (per-cohort files, excluding binned data in All_groups)
+morpho_files_150m <- list.files(
   path = "NextFlow_Output/",
   pattern = "morphometrics.csv",
-  full.names = TRUE, 
-  recursive = TRUE) |> 
-  read_csv() |> 
-  relocate(NetworkFilename) |> 
-  select(!c(nextflow_version))
+  full.names = TRUE,
+  recursive = TRUE)
+morpho_files_150m <- morpho_files_150m[!grepl("All_groups", morpho_files_150m)]
 
-#reformat NetworkFilename
-morpho.raw$NetworkFilename <- sub(".", "", morpho.raw$NetworkFilename)
+#Process 150m morphometrics
+morpho_150m <- process_morphometrics(morpho_files_150m)
 
-#Check for missing data in Gait and QC files
-videos_with_morphometrics_features_missing <- as.data.frame(setdiff(expected_videos$NetworkFilename, morpho.raw$NetworkFilename))
+#QC checks for 150m morphometrics
+videos_with_morphometrics_features_missing <- as.data.frame(setdiff(expected_videos$NetworkFilename, morpho_150m$NetworkFilename))
 colnames(videos_with_morphometrics_features_missing) <- "NetworkFilename"
-morphometrics_videos_missing_in_qc <- as.data.frame(setdiff(morpho.raw$NetworkFilename, expected_videos$NetworkFilename))
+morphometrics_videos_missing_in_qc <- as.data.frame(setdiff(morpho_150m$NetworkFilename, expected_videos$NetworkFilename))
 colnames(morphometrics_videos_missing_in_qc) <- "NetworkFilename"
-
-#Output warning and prepare to report report CSV if files are missing in QC log, but present in Gait analysis
 if(length(morphometrics_videos_missing_in_qc!=0)){morphometrics_videos_missing_in_qc$morpho_features <- 1}
-
-#Output warning and report CSV if files are missing in QC log, but present in Gait analysis
 if(length(videos_with_morphometrics_features_missing!=0)){videos_with_morphometrics_features_missing$morpho_features <- 1}
 
+#Suffix 150m columns
+morpho_150m <- suffix_columns(morpho_150m, "150m")
 
-#Check for JABs feature rows with identical data (i.e. something went wrong in video recording)
-#This is used to output QC measures in the final portion of this script
-#JABS features are rounded to the nearest tenth because of minor differences in estimates
-duplicate_morphometrics_rows <- morpho.raw[duplicated(morpho.raw[-1]) | duplicated(morpho.raw[-1], fromLast = TRUE), ]
+#Process 30m morphometrics
+morpho_30m <- process_morphometrics("Nextflow_Output/All_groups/Binned_30m/morphometrics.csv")
 
+#QC checks for 30m morphometrics
+videos_with_morphometrics_missing_30m <- as.data.frame(setdiff(expected_videos$NetworkFilename, morpho_30m$NetworkFilename))
+colnames(videos_with_morphometrics_missing_30m) <- "NetworkFilename"
+morphometrics_videos_missing_in_qc_30m <- as.data.frame(setdiff(morpho_30m$NetworkFilename, expected_videos$NetworkFilename))
+colnames(morphometrics_videos_missing_in_qc_30m) <- "NetworkFilename"
+if(length(morphometrics_videos_missing_in_qc_30m!=0)){morphometrics_videos_missing_in_qc_30m$morpho_features_30m <- 1}
+if(length(videos_with_morphometrics_missing_30m!=0)){videos_with_morphometrics_missing_30m$morpho_features_30m <- 1}
 
-write.csv(morpho.raw, file.path(final.dataframes.dir, "morphometrics_final.csv"), row.names = FALSE)
+#Suffix 30m columns
+morpho_30m <- suffix_columns(morpho_30m, "30m")
+
+#Process 60m morphometrics
+morpho_60m <- process_morphometrics("Nextflow_Output/All_groups/Binned_60m/morphometrics.csv")
+
+#QC checks for 60m morphometrics
+videos_with_morphometrics_missing_60m <- as.data.frame(setdiff(expected_videos$NetworkFilename, morpho_60m$NetworkFilename))
+colnames(videos_with_morphometrics_missing_60m) <- "NetworkFilename"
+morphometrics_videos_missing_in_qc_60m <- as.data.frame(setdiff(morpho_60m$NetworkFilename, expected_videos$NetworkFilename))
+colnames(morphometrics_videos_missing_in_qc_60m) <- "NetworkFilename"
+if(length(morphometrics_videos_missing_in_qc_60m!=0)){morphometrics_videos_missing_in_qc_60m$morpho_features_60m <- 1}
+if(length(videos_with_morphometrics_missing_60m!=0)){videos_with_morphometrics_missing_60m$morpho_features_60m <- 1}
+
+#Suffix 60m columns
+morpho_60m <- suffix_columns(morpho_60m, "60m")
+
+#Merge all morphometrics time bins into one row per video
+morpho.final <- morpho_150m |>
+  full_join(morpho_30m, by = "NetworkFilename") |>
+  full_join(morpho_60m, by = "NetworkFilename")
+
+#Check for morphometrics rows with identical data (i.e. something went wrong in video recording)
+duplicate_morphometrics_rows <- morpho.final[duplicated(morpho.final[-1]) | duplicated(morpho.final[-1], fromLast = TRUE), ]
+
+write.csv(morpho.final, file.path(final.dataframes.dir, "morphometrics_final.csv"), row.names = FALSE)
 
 
 
@@ -367,8 +449,12 @@ write.csv(morpho.raw, file.path(final.dataframes.dir, "morphometrics_final.csv")
 all_missing_data <- list(
   "videos_with_missing_fecal_boli" = videos_with_missing_fecal_boli,
   "videos_with_all_gait_missing" = videos_with_all_gait_missing,
+  "videos_with_gait_missing_30m" = videos_with_gait_missing_30m,
+  "videos_with_gait_missing_60m" = videos_with_gait_missing_60m,
   "videos_with_JABS_features_missing" = videos_with_JABS_features_missing,
-  "videos_with_morphometrics_features_missing" = videos_with_morphometrics_features_missing
+  "videos_with_morphometrics_features_missing" = videos_with_morphometrics_features_missing,
+  "videos_with_morphometrics_missing_30m" = videos_with_morphometrics_missing_30m,
+  "videos_with_morphometrics_missing_60m" = videos_with_morphometrics_missing_60m
 )
 
 #Select the dfs with actual missing data represented, dropping the rest
@@ -395,8 +481,12 @@ write.csv(publish_missing_data, file.path(qc.missing_dup.dir, "missing_data.csv"
 videos_not_in_qc_report <- list(
   "fecal_boli_videos_missing_in_qc" = fecal_boli_videos_missing_in_qc,
   "gait_videos_missing_in_qc" = gait_videos_missing_in_qc,
+  "gait_videos_missing_in_qc_30m" = gait_videos_missing_in_qc_30m,
+  "gait_videos_missing_in_qc_60m" = gait_videos_missing_in_qc_60m,
   "JABS_features_videos_missing_in_qc" = JABS_features_videos_missing_in_qc,
-  "morphometrics_videos_missing_in_qc" = morphometrics_videos_missing_in_qc
+  "morphometrics_videos_missing_in_qc" = morphometrics_videos_missing_in_qc,
+  "morphometrics_videos_missing_in_qc_30m" = morphometrics_videos_missing_in_qc_30m,
+  "morphometrics_videos_missing_in_qc_60m" = morphometrics_videos_missing_in_qc_60m
 )
 
 #Select the dfs with actual missing data represented, dropping the rest
