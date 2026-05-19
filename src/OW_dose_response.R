@@ -328,18 +328,18 @@ write.csv(all_mice_loocv.B6J_all_doses$performance_summary, "results/preprint_fi
 # =============================================================================
 #
 # For each strain / dose design, fits a regularized CLM using proportional-odds
-# logistic regression with lasso penalty (ordinalNet). LOO-CV guards against
+# logistic regression with lasso penalty (ordinalNet). k-fold CV guards against
 # overfitting when features >> observations. The pipeline is split into three
 # functions to allow figure styles to be updated without re-running the slow fit:
-#   run_or_pipeline()  — fit the model, run LOO-CV, compute RPS; return results list
+#   run_or_pipeline()  — fit the model, run k-fold CV, compute RPS; return results list
 #   build_or_figures() — build all ggplot objects from a results list
 #   save_or_outputs()  — write PDFs and CSVs to disk
 #
 # Outputs per strain / design:
 #   OR_linear_predictor_scores.pdf  — continuous ordinal score per sample
 #   OR_feature_weights.pdf / .csv   — non-zero lasso coefficients
-#   OR_conf_matrix.pdf              — LOO-CV confusion matrix
-#   OR_loocv_summary.csv            — per-class + overall performance metrics
+#   OR_conf_matrix.pdf              — k-fold CV confusion matrix
+#   OR_kfold_cv_summary.csv         — per-class + overall performance metrics
 #   OR_rps_summary.csv / _per_obs   — Ranked Probability Score with bootstrap CI
 #
 # C57BL/6J is run twice:
@@ -367,12 +367,18 @@ first_pheno_col_or <- 6   # columns 1-5 are metadata; features start at column 6
 #   color_palette — named color vector for score plot
 #   out_path      — output directory path (trailing slash included)
 run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
-                             color_palette, out_path) {
+                             color_palette, out_path,
+                             k_folds = 10L, seed = 42L) {
 
   # ---- Step 1: Full-data model fit ----
   # Z-score all features so the lasso penalty penalises coefficients on a
   # comparable scale. This full-data fit is used to (a) select the best lambda
   # via AIC and (b) extract linear predictor scores for the final figures.
+  # Fix the feature set once: drop any zero-variance columns from the full data
+  # so that every CV fold operates on an identical set of predictors.
+  full_sd  <- apply(X_raw, 2, sd)
+  nzsd     <- full_sd > 0
+  X_raw    <- X_raw[, nzsd, drop = FALSE]
   X_scaled <- scale(X_raw)
 
   # Fit a proportional-odds cumulative logit model with L1 (lasso) penalty.
@@ -384,54 +390,91 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
                                 alpha = 1, standardize = FALSE, maxiterOut = 500)
   best_lambda_idx <- which.min(fit_or$aic)
 
-  # ---- Step 2: Leave-one-out cross-validation (LOO-CV) ----
-  # Each iteration holds out one observation, re-scales the remaining N-1
-  # observations (to prevent data leakage from the held-out sample's mean/SD),
-  # re-fits the CLM on the training fold, and predicts the held-out observation.
-  # This yields unbiased per-observation predicted class probabilities.
-  n_obs          <- nrow(X_raw)
-  loocv_preds    <- character(n_obs)          # predicted class label for each held-out obs
-  loocv_prob_mat <- matrix(0, nrow = n_obs,   # predicted P(Y=k) for each obs x dose level
-                           ncol = length(dose_levels))
+  # ---- Step 2: k-fold cross-validation ----
+  # Observations are split into k stratified folds (preserving class proportions).
+  # Each iteration holds out one fold, re-scales the remaining observations
+  # (to prevent data leakage from the held-out fold's mean/SD), re-fits the CLM
+  # on the training folds, and predicts the held-out fold. This yields unbiased
+  # per-observation predicted class probabilities with lower variance than LOO-CV.
+  n_obs       <- nrow(X_raw)
+  cv_preds    <- character(n_obs)          # predicted class label for each held-out obs
+  cv_prob_mat <- matrix(0, nrow = n_obs,   # predicted P(Y=k) for each obs x dose level
+                        ncol = length(dose_levels))
 
-  for (j in seq_len(n_obs)) {
-    # 2a. Partition: hold out observation j; the rest form the training fold.
-    train_idx <- setdiff(seq_len(n_obs), j)
+  # 2a. Stratified fold assignment: within each class, shuffle and assign
+  #     observations round-robin to folds 1..k_folds. This ensures each fold
+  #     has approximately equal class representation.
+  #     Cap k at the smallest class size so no fold is empty for any class.
+  min_class_n <- min(table(y_ord))
+  k_folds     <- min(k_folds, min_class_n)
 
-    X_tr_raw  <- X_raw[train_idx, , drop = FALSE]
-    X_te_raw  <- X_raw[j,         , drop = FALSE]
-
-    # 2b. Compute training-fold mean and SD, then z-score both train and test
-    #     using the training-fold statistics (no test-set information leaks in).
-    tr_center <- colMeans(X_tr_raw)
-    tr_sd     <- apply(X_tr_raw, 2, sd)
-    nzsd      <- tr_sd > 0   # guard: drop zero-variance columns in this fold
-
-    X_tr_s <- scale(X_tr_raw[, nzsd, drop = FALSE],
-                    center = tr_center[nzsd], scale = tr_sd[nzsd])
-    X_te_s <- scale(X_te_raw[, nzsd, drop = FALSE],
-                    center = tr_center[nzsd], scale = tr_sd[nzsd])
-
-    # 2c. Fit the CLM on the training fold with the same lasso settings.
-    fit_loo <- ordinalNet(x = X_tr_s, y = y_ord[train_idx],
-                          family = "cumulative", link = "logit",
-                          alpha = 1, standardize = FALSE, maxiterOut = 500)
-
-    # 2d. Use the same lambda index as the full-data fit (capped at the number
-    #     of lambdas the fold produced, in case the path is shorter).
-    lam_idx <- min(best_lambda_idx, length(fit_loo$aic))
-
-    # 2e. Predict held-out observation: get P(Y=k) for each dose level, then
-    #     assign the class with the highest predicted probability.
-    pred_probs_vec      <- as.numeric(predict(fit_loo, newx = X_te_s,
-                                              whichLambda = lam_idx, type = "response"))
-    loocv_prob_mat[j, ] <- pred_probs_vec
-    loocv_preds[j]      <- dose_levels[which.max(pred_probs_vec)]
+  set.seed(seed)
+  fold_ids <- integer(n_obs)
+  for (cls in dose_levels) {
+    cls_idx <- which(y_ord == cls)
+    cls_idx <- sample(cls_idx)                        # shuffle within class
+    fold_ids[cls_idx] <- rep_len(seq_len(k_folds), length(cls_idx))
   }
 
-  # Convert LOO-CV predictions and true labels to factors for confusion matrix.
-  loocv_preds  <- factor(loocv_preds,             levels = dose_levels)
-  actual_doses <- factor(as.character(y_ord),      levels = dose_levels)
+  # Pre-allocate RPS structures needed inside the fold loop (null RPS is
+  # computed per fold from training-set class proportions to avoid leakage).
+  K_rps        <- length(dose_levels)
+  true_idx     <- as.integer(y_ord)
+  null_rps_obs <- numeric(n_obs)
+
+  for (f in seq_len(k_folds)) {
+    # 2b. Partition: hold out fold f; the rest form the training set.
+    test_idx  <- which(fold_ids == f)
+    train_idx <- which(fold_ids != f)
+
+    X_tr_raw  <- X_raw[train_idx, , drop = FALSE]
+    X_te_raw  <- X_raw[test_idx,  , drop = FALSE]
+
+    # 2c. Compute training-fold mean and SD, then z-score both train and test
+    #     using the training-fold statistics (no test-set information leaks in).
+    #     Feature set is fixed from Step 1; if a column has zero variance in this
+    #     fold's training set, set its SD to 1 (centered values become 0 and the
+    #     lasso will naturally zero out the coefficient).
+    tr_center <- colMeans(X_tr_raw)
+    tr_sd     <- apply(X_tr_raw, 2, sd)
+    tr_sd[tr_sd == 0] <- 1
+
+    X_tr_s <- scale(X_tr_raw, center = tr_center, scale = tr_sd)
+    X_te_s <- scale(X_te_raw, center = tr_center, scale = tr_sd)
+    # Safety: ensure X_te_s stays a matrix (ordinalNet predict fails on vectors).
+    if (!is.matrix(X_te_s)) X_te_s <- matrix(X_te_s, nrow = length(test_idx))
+
+    # 2d. Fit the CLM on the training fold with the same lasso settings.
+    fit_fold <- ordinalNet(x = X_tr_s, y = y_ord[train_idx],
+                           family = "cumulative", link = "logit",
+                           alpha = 1, standardize = FALSE, maxiterOut = 1000)
+
+    # 2e. Select lambda using only this fold's training-data AIC (avoids leaking
+    #     the full-data lambda choice into the held-out predictions).
+    lam_idx <- which.min(fit_fold$aic)
+
+    # 2f. Predict held-out observations: get P(Y=k) for each dose level, then
+    #     assign the class with the highest predicted probability.
+    pred_probs <- predict(fit_fold, newx = X_te_s,
+                          whichLambda = lam_idx, type = "response")
+    pred_probs <- matrix(as.numeric(pred_probs), nrow = length(test_idx))
+    cv_prob_mat[test_idx, ] <- pred_probs
+    cv_preds[test_idx]      <- dose_levels[apply(pred_probs, 1, which.max)]
+
+    # 2g. Fold-specific null CDF: marginal class proportions from training set
+    #     only, so the null benchmark does not leak test-fold information.
+    n_train    <- length(train_idx)
+    null_props <- as.numeric(table(y_ord[train_idx])[dose_levels]) / n_train
+    null_F     <- cumsum(null_props)[seq_len(K_rps - 1)]
+    for (idx in test_idx) {
+      O                 <- as.integer(seq_len(K_rps - 1) >= true_idx[idx])
+      null_rps_obs[idx] <- mean((null_F - O)^2)
+    }
+  }
+
+  # Convert k-fold CV predictions and true labels to factors for confusion matrix.
+  cv_preds     <- factor(cv_preds,                  levels = dose_levels)
+  actual_doses <- factor(as.character(y_ord),        levels = dose_levels)
 
   # ---- Step 3: Ranked Probability Score (RPS) ----
   # RPS measures how well the model's predicted probability distribution matches
@@ -441,7 +484,7 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
   #
   # For each observation the RPS is computed from cumulative distribution
   # functions (CDFs):
-  #   F_pred(k) = P(Y <= k)  — predicted CDF from the LOO-CV predicted probs
+  #   F_pred(k) = P(Y <= k)  — predicted CDF from the CV predicted probs
   #   O(k)      = 1{Y <= k}  — step-function CDF of the true class
   #   RPS_i     = (1/(K-1)) * sum_{k=1}^{K-1} (F_pred(k) - O(k))^2
   #
@@ -453,25 +496,12 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
   #   1.0 = perfect prediction; 0.0 = no better than the null; < 0 = worse.
   # Bootstrap CIs (10 000 resamples) quantify uncertainty in the skill score.
 
-  K_rps    <- length(dose_levels)
-  true_idx <- as.integer(y_ord)   # ordered factor -> integer level indices (1, 2, 3, ...)
-
-  # 3a. Null-model CDF: cumulative marginal class proportions (same for every obs).
-  null_props <- as.numeric(table(y_ord)[dose_levels]) / n_obs
-  null_F     <- cumsum(null_props)[seq_len(K_rps - 1)]
-
-  # 3b. Per-observation RPS for both the model and the null.
-  rps_obs      <- numeric(n_obs)
-  null_rps_obs <- numeric(n_obs)
-
+  # 3a. Per-observation model RPS (null RPS was computed per fold in Step 2g).
+  rps_obs <- numeric(n_obs)
   for (j in seq_len(n_obs)) {
-    # Predicted CDF: cumulate the LOO-CV class probabilities up to category k.
-    F_pred  <- cumsum(loocv_prob_mat[j, ])[seq_len(K_rps - 1)]
-    # True CDF: step function that jumps from 0 to 1 at the true class index.
-    O       <- as.integer(seq_len(K_rps - 1) >= true_idx[j])
-    # RPS = mean squared distance between predicted and true CDFs.
-    rps_obs[j]      <- mean((F_pred - O)^2)
-    null_rps_obs[j] <- mean((null_F  - O)^2)
+    F_pred     <- cumsum(cv_prob_mat[j, ])[seq_len(K_rps - 1)]
+    O          <- as.integer(seq_len(K_rps - 1) >= true_idx[j])
+    rps_obs[j] <- mean((F_pred - O)^2)
   }
 
   # 3c. Aggregate: mean RPS, null RPS, and skill score.
@@ -481,11 +511,48 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
 
   # 3d. Bootstrap 95% CI for the skill score (10 000 resamples of observation pairs).
   boot_rps <- bootstrap_rps_skill(rps_obs, null_rps_obs,
-                                   B = 10000L, seed = 42L)
+                                   B = 10000L, seed = seed)
+
+  # ---- Step 3d-i: Bootstrap diagnostics ----
+  # Check 1 — Skewness: the percentile CI assumes the bootstrap distribution
+  # is approximately symmetric. A skewness magnitude > 0.5 suggests the
+  # percentile interval may undercover; consider switching to BCa intervals.
+  boot_mean <- mean(boot_rps$boot_skills)
+  boot_sd   <- sd(boot_rps$boot_skills)
+  boot_skew <- mean(((boot_rps$boot_skills - boot_mean) / boot_sd)^3)
+
+  if (abs(boot_skew) > 0.5) {
+    warning(sprintf(
+      "Bootstrap skill score distribution is skewed (skewness = %.2f); ",
+      boot_skew),
+      "percentile CI may have poor coverage. Consider BCa intervals.",
+      call. = FALSE)
+  }
+
+  # Check 2 — Stability: re-run bootstrap at 5x resamples and compare CI
+  # endpoints. If they shift by more than 0.01 the original B may be too low.
+  boot_rps_hi <- bootstrap_rps_skill(rps_obs, null_rps_obs,
+                                      B = 50000L, seed = seed)
+  ci_shift    <- max(abs(boot_rps$ci_lower - boot_rps_hi$ci_lower),
+                     abs(boot_rps$ci_upper - boot_rps_hi$ci_upper))
+
+  if (ci_shift > 0.01) {
+    warning(sprintf(
+      "Bootstrap CI shifted by %.4f at B=50000 vs B=10000; ",
+      ci_shift),
+      "consider increasing B for tighter convergence.",
+      call. = FALSE)
+  }
+
+  # Collect diagnostics for output.
+  boot_diagnostics <- data.frame(
+    metric = c("boot_skewness", "boot_ci_shift_10k_vs_50k"),
+    value  = round(c(boot_skew, ci_shift), 4)
+  )
 
   # 3e. Assemble summary tables.
   rps_summary <- data.frame(
-    metric = c("mean_LOO_RPS", "null_RPS", "RPS_skill_score",
+    metric = c("mean_CV_RPS", "null_RPS", "RPS_skill_score",
                "RPS_skill_CI_lower_2.5", "RPS_skill_CI_upper_97.5"),
     value  = round(c(mean_rps, null_rps, rps_skill,
                      boot_rps$ci_lower, boot_rps$ci_upper), 4)
@@ -538,10 +605,10 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
     dplyr::arrange(coefficient) %>%
     dplyr::mutate(feature = factor(feature, levels = feature))
 
-  # ---- Step 6: LOO-CV confusion matrix and performance metrics ----
-  # Cross-tabulate LOO-CV predicted vs. actual classes.
+  # ---- Step 6: k-fold CV confusion matrix and performance metrics ----
+  # Cross-tabulate k-fold CV predicted vs. actual classes.
   conf_mat_or <- table(
-    Predicted = factor(loocv_preds,  levels = dose_levels),
+    Predicted = factor(cv_preds,  levels = dose_levels),
     Actual    = factor(actual_doses, levels = dose_levels)
   )
 
@@ -595,6 +662,7 @@ run_or_pipeline <- function(X_raw, y_ord, dose_levels, dose_labels,
     rps_obs        = rps_obs,        # raw per-obs RPS (unrounded)
     null_rps_obs   = null_rps_obs,   # raw per-obs null RPS (unrounded)
     boot_rps       = boot_rps,       # full bootstrap result list
+    boot_diagnostics = boot_diagnostics,  # skewness + stability checks
     thresholds     = thresholds,     # named τ_k vector (K-1 values)
     eta_scores     = eta_scores,     # per-obs linear predictor (unrounded)
     dose_levels    = dose_levels,
@@ -653,7 +721,7 @@ build_or_figures <- function(res) {
             axis.title   = element_text(size = 14))
   }
 
-  # ---- Figure 3: LOO-CV confusion matrix (mirrors loocv_multiclass style) ----
+  # ---- Figure 3: k-fold CV confusion matrix (mirrors loocv_multiclass style) ----
   fig_conf <- ggplot2::ggplot(res$conf_df_or,
                                ggplot2::aes(x = Actual, y = Predicted, fill = Pct)) +
     ggplot2::geom_tile(color = "white", linewidth = 1.2) +
@@ -755,18 +823,21 @@ save_or_outputs <- function(res, figs) {
             paste0(out_path, "OR_feature_weights.csv"), row.names = FALSE)
 
   write.csv(dplyr::bind_rows(res$or_performance, res$or_overall),
-            paste0(out_path, "OR_loocv_summary.csv"), row.names = FALSE)
+            paste0(out_path, "OR_kfold_cv_summary.csv"), row.names = FALSE)
 
   write.csv(res$rps_summary,
             paste0(out_path, "OR_rps_summary.csv"), row.names = FALSE)
 
   write.csv(res$rps_obs_df,
             paste0(out_path, "OR_rps_per_obs.csv"), row.names = FALSE)
+
+  write.csv(res$boot_diagnostics,
+            paste0(out_path, "OR_rps_boot_diagnostics.csv"), row.names = FALSE)
 }
 
 
 # =============================================================================
-# Ordinal Regression: Compute (run once — LOO-CV is slow)
+# Ordinal Regression: Compute (run once — k-fold CV is slow)
 # =============================================================================
 # Results are stored in or_results; file writing happens in the output section below.
 # To update figures without re-fitting: skip this section and re-run only the output loop.

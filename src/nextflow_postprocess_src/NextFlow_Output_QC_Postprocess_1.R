@@ -113,7 +113,6 @@ if(!dir.exists("Nextflow_Output")){
   stop("YOU DO NOT HAVE A 'Nextflow_Output' DIRECTORY IN YOUR WORKING DIRECTORY /n
        YOU NEED TO CREATE A 'Nextflow_Output' DIRECTORY WITH YOUR RESULTS") 
 }else{
-  directory_check_creation(file.path("Nextflow_Output", "final_nextflow_feature_data"))
   final.dataframes.dir <- file.path("Nextflow_Output", "final_nextflow_feature_data")
 }
 
@@ -272,13 +271,8 @@ write.csv(fecal_boli.raw, file.path(final.dataframes.dir, "fecal_boli_raw.csv"),
 
 #Process Gait Data--------------------------------------------------------------
 
-#Get 150m gait files (per-cohort files, excluding binned data in All_groups)
-gait_files_150m <- list.files(
-  path = "NextFlow_Output/",
-  pattern = "gait.csv",
-  full.names = TRUE,
-  recursive = TRUE)
-gait_files_150m <- gait_files_150m[!grepl("All_groups", gait_files_150m)]
+#Get 150m gait file (all cohorts combined in OW_All)
+gait_files_150m <- "Nextflow_Output/OW_All/gait.csv"
 
 #Process 150m gait data
 gait_150m <- process_gait(gait_files_150m)
@@ -295,7 +289,7 @@ if(length(videos_with_all_gait_missing!=0)){ videos_with_all_gait_missing$gait <
 gait_150m <- suffix_columns(gait_150m, "150m")
 
 #Process 30m gait data
-gait_30m <- process_gait("Nextflow_Output/All_groups/Binned_30m/gait.csv")
+gait_30m <- process_gait("Nextflow_Output/OW_All/Binned_30m/gait.csv")
 
 #QC checks for 30m gait
 videos_with_gait_missing_30m <- as.data.frame(setdiff(expected_videos$NetworkFilename, gait_30m$NetworkFilename))
@@ -309,7 +303,7 @@ if(length(videos_with_gait_missing_30m!=0)){ videos_with_gait_missing_30m$gait_3
 gait_30m <- suffix_columns(gait_30m, "30m")
 
 #Process 60m gait data
-gait_60m <- process_gait("Nextflow_Output/All_groups/Binned_60m/gait.csv")
+gait_60m <- process_gait("Nextflow_Output/OW_All/Binned_60m/gait.csv")
 
 #QC checks for 60m gait
 videos_with_gait_missing_60m <- as.data.frame(setdiff(expected_videos$NetworkFilename, gait_60m$NetworkFilename))
@@ -380,13 +374,8 @@ write.csv(JABS.features, file.path(final.dataframes.dir, "JABS_features_final.cs
 
 #Process morphometrics feature data---------------------------------------------
 
-#Get 150m morphometrics files (per-cohort files, excluding binned data in All_groups)
-morpho_files_150m <- list.files(
-  path = "NextFlow_Output/",
-  pattern = "morphometrics.csv",
-  full.names = TRUE,
-  recursive = TRUE)
-morpho_files_150m <- morpho_files_150m[!grepl("All_groups", morpho_files_150m)]
+#Get 150m morphometrics file (all cohorts combined in OW_All)
+morpho_files_150m <- "Nextflow_Output/OW_All/morphometrics.csv"
 
 #Process 150m morphometrics
 morpho_150m <- process_morphometrics(morpho_files_150m)
@@ -403,7 +392,7 @@ if(length(videos_with_morphometrics_features_missing!=0)){videos_with_morphometr
 morpho_150m <- suffix_columns(morpho_150m, "150m")
 
 #Process 30m morphometrics
-morpho_30m <- process_morphometrics("Nextflow_Output/All_groups/Binned_30m/morphometrics.csv")
+morpho_30m <- process_morphometrics("Nextflow_Output/OW_All/Binned_30m/morphometrics.csv")
 
 #QC checks for 30m morphometrics
 videos_with_morphometrics_missing_30m <- as.data.frame(setdiff(expected_videos$NetworkFilename, morpho_30m$NetworkFilename))
@@ -417,7 +406,7 @@ if(length(videos_with_morphometrics_missing_30m!=0)){videos_with_morphometrics_m
 morpho_30m <- suffix_columns(morpho_30m, "30m")
 
 #Process 60m morphometrics
-morpho_60m <- process_morphometrics("Nextflow_Output/All_groups/Binned_60m/morphometrics.csv")
+morpho_60m <- process_morphometrics("Nextflow_Output/OW_All/Binned_60m/morphometrics.csv")
 
 #QC checks for 60m morphometrics
 videos_with_morphometrics_missing_60m <- as.data.frame(setdiff(expected_videos$NetworkFilename, morpho_60m$NetworkFilename))

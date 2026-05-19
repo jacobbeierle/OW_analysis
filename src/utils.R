@@ -302,7 +302,7 @@ make_na_summary <- function(df, by_strain = FALSE){
       dplyr::group_by(strain, tx) |>
       dplyr::summarise(
         n = dplyr::n(),
-        dplyr::across(distance_traveled:median_rearpaw, list(
+        dplyr::across(distance_traveled_150m:median_rearpaw_60m, list(
           n_na = ~sum(is.na(.)),
           n_not_na = ~sum(!is.na(.)),
           pct_na = ~round(mean(is.na(.)) * 100, 1)
@@ -317,7 +317,7 @@ make_na_summary <- function(df, by_strain = FALSE){
       dplyr::group_by(tx) |>
       dplyr::summarise(
         n = dplyr::n(),
-        dplyr::across(distance_traveled:median_rearpaw, list(
+        dplyr::across(distance_traveled_150m:median_rearpaw_60m, list(
           n_na = ~sum(is.na(.)),
           n_not_na = ~sum(!is.na(.)),
           pct_na = ~round(mean(is.na(.)) * 100, 1)
@@ -908,7 +908,8 @@ sPCA_sPLSDA_by_group <- function(df,
 # 7. Cross-Validation
 #    Used by: OW_imputation_sPCA_LDA.R, OW_dose_response.R
 #
-#    loocv()            — binary sPLS-DA models (2 groups)
+#    loocv()            — binary sPLS-DA models (2 groups), leave-one-out
+#    kfold_splsda()     — binary sPLS-DA models (2 groups), k-fold
 #    loocv_multiclass() — multi-class sPLS-DA models (3+ groups)
 # =============================================================================
 
@@ -963,6 +964,164 @@ loocv <- function(model, reference_group, beta = 1) {
 
   predicted <- as.factor(perf.result$class$centroids.dist[, , "comp1"])
   actual    <- model$Y
+
+  # Build confusion matrix
+  conf.mat <- table(
+    Predicted = factor(predicted, levels = group_levels),
+    Actual    = factor(actual,    levels = group_levels)
+  )
+  print(conf.mat)
+
+  # Index by name using reference_group, not by position
+  tp <- conf.mat[reference_group, reference_group]
+  tn <- conf.mat[other_group,     other_group]
+  fp <- conf.mat[reference_group, other_group]
+  fn <- conf.mat[other_group,     reference_group]
+
+  accuracy    <- (tp + tn) / sum(conf.mat)
+  recall      <- tp / (tp + fn)
+  specificity <- tn / (tn + fp)
+  precision   <- tp / (tp + fp)
+  ber         <- 1 - (recall + specificity) / 2
+
+  f_beta <- if (precision + recall > 0) {
+    (1 + beta^2) * (precision * recall) / ((beta^2 * precision) + recall)
+  } else {
+    0
+  }
+
+  performance_summary <- data.frame(
+    accuracy    = accuracy,
+    specificity = specificity,
+    recall      = recall,
+    precision   = precision,
+    f_beta      = f_beta
+  )
+
+  # Build confusion matrix plot
+  conf.df <- as.data.frame(conf.mat) |>
+    dplyr::group_by(Actual) |>
+    dplyr::mutate(
+      Total = sum(Freq),
+      Pct   = round(Freq / Total * 100, 1),
+      Label = paste0(Freq, "\n(", Pct, "%)")
+    ) |>
+    dplyr::ungroup()
+
+  p <- ggplot2::ggplot(conf.df, ggplot2::aes(x = Actual, y = Predicted, fill = Pct)) +
+    ggplot2::geom_tile(color = "white", linewidth = 1.2) +
+    ggplot2::annotate("rect",
+                      xmin = 0.5, xmax = length(unique(conf.df$Actual)) + 0.5,
+                      ymin = 0.5, ymax = length(unique(conf.df$Predicted)) + 0.5,
+                      fill = NA, color = "black", linewidth = .5) +
+    ggplot2::geom_text(ggplot2::aes(label = Label), size = 6, fontface = "bold") +
+    ggplot2::scale_fill_gradient(low = "white", high = "steelblue") +
+    ggplot2::labs(
+      title    = NULL,
+      subtitle = NULL,
+      x = "Actual",
+      y = "Predicted"
+    ) +
+    ggplot2::theme_minimal(base_size = 20) +
+    ggplot2::theme(
+      legend.position = "none",
+      panel.grid      = ggplot2::element_blank(),
+      axis.text.y     = ggplot2::element_text(size = 18, angle = 90, hjust = 0.5),
+      axis.text.x     = ggplot2::element_text(size = 18)
+    ) +
+    ggplot2::coord_equal()
+
+  return(list(
+    performance_summary = performance_summary,
+    fig_conf_matrix     = p
+  ))
+
+}
+
+
+#' K-Fold Cross-Validation for 2-Group sPLS-DA
+#'
+#' Runs k-fold cross-validation on a fitted \code{mixOmics::splsda} model using
+#' centroid distance classification up to a specified component, and returns
+#' classification performance metrics and a confusion matrix heatmap. Follows
+#' the same design as the k-fold CV in \code{run_or_pipeline()} (OW_dose_response.R):
+#' default k=10, fixed seed, and k is capped at the smallest class size so no
+#' fold is empty for any class. For models with three or more outcome classes use
+#' \code{\link{loocv_multiclass}} instead.
+#'
+#' @param model A fitted \code{mixOmics::splsda} model object with exactly two
+#'   outcome levels in \code{model$Y}.
+#' @param reference_group Character. The positive class level in \code{model$Y}
+#'   used as the reference when computing precision, recall, and F-beta.
+#' @param k_folds Integer. Number of folds. Capped at the smallest class size
+#'   to ensure every fold contains at least one observation per class.
+#'   Default 10.
+#' @param seed Integer. Random seed set before fold assignment for
+#'   reproducibility. Default 42.
+#' @param ncomp Integer. Number of sPLS-DA components to use for classification.
+#'   Must be between 1 and the number of components in the fitted model.
+#'   Default 2, matching the \code{splsda_ncomp = 2} default in
+#'   \code{sPCA_sPLSDA_by_group()}.
+#' @param beta Numeric. Beta parameter for the F-beta score weighting recall
+#'   relative to precision. Default 1 (F1 score).
+#'
+#' @return A named list with elements \code{performance_summary} (a data frame
+#'   of accuracy, specificity, recall, precision, and F-beta) and
+#'   \code{fig_conf_matrix} (a ggplot2 confusion matrix tile plot). Structure
+#'   is identical to \code{\link{loocv}} for drop-in compatibility.
+#'
+#' @seealso \code{\link{loocv}}, \code{\link{loocv_multiclass}}
+#' @importFrom mixOmics perf
+#' @importFrom dplyr group_by mutate ungroup
+#' @importFrom ggplot2 ggplot aes geom_tile geom_text annotate scale_fill_gradient
+#'   labs theme_minimal theme element_blank element_text coord_equal
+#'
+#' @export
+kfold_splsda <- function(model, reference_group, k_folds = 10L, seed = 42L, ncomp = 2L, beta = 1) {
+
+  # Validate reference_group
+  group_levels <- levels(model$Y)
+  if (!reference_group %in% group_levels) {
+    stop("reference_group '", reference_group, "' not found in model$Y. ",
+         "Available levels: ", paste(group_levels, collapse = ", "), ".")
+  }
+
+  # Identify the non-reference group
+  other_group <- setdiff(group_levels, reference_group)
+  if (length(other_group) != 1) {
+    stop("This function currently supports exactly 2 groups. Found ",
+         length(group_levels), " levels: ",
+         paste(group_levels, collapse = ", "), ".")
+  }
+
+  # Validate ncomp — mirrors loocv_multiclass()
+  max_ncomp <- model$ncomp[1]
+  if (ncomp < 1 || ncomp > max_ncomp) {
+    stop("ncomp must be between 1 and ", max_ncomp,
+         " (the number of components in the fitted model). Got: ", ncomp, ".")
+  }
+
+  # Cap k at the smallest class size so no fold is empty for any class.
+  # Mirrors OW_dose_response.R run_or_pipeline() lines 408-409:
+  #   min_class_n <- min(table(y_ord)); k_folds <- min(k_folds, min_class_n)
+  min_class_n <- min(table(model$Y))
+  k_folds     <- min(k_folds, min_class_n)
+
+  # Run k-fold cross-validation using mixOmics::perf() with Mfold validation.
+  # This refits the sPLS-DA on each training fold and predicts held-out
+  # observations using centroid distance, equivalent to the manual fold loop
+  # in run_or_pipeline() but using the mixOmics-native interface for sPLS-DA.
+  set.seed(seed)
+  perf.result <- mixOmics::perf(
+    model,
+    validation = "Mfold",
+    folds      = k_folds,
+    dist       = "centroids.dist"
+  )
+
+  comp_label <- paste0("comp", ncomp)
+  predicted  <- as.factor(perf.result$class$centroids.dist[, , comp_label])
+  actual     <- model$Y
 
   # Build confusion matrix
   conf.mat <- table(
