@@ -262,6 +262,33 @@ print_fixed_panel_size <- function(plot_object, filename, width = 3, height = 2.
 }
 
 
+# Saves a vertical stack of ggplots to PDF with each subplot's panel locked
+# to the inch heights in `panel_heights` (top-to-bottom). Panel width is
+# locked to `panel_width`. PDF canvas auto-sizes to the result. Bypasses
+# patchwork's layout entirely for sizing reliability.
+print_fixed_panel_size_multi <- function(plots, filename,
+                                         panel_width, panel_heights) {
+  stopifnot(length(plots) == length(panel_heights))
+
+  grobs <- lapply(seq_along(plots), function(i) {
+    g <- ggplot2::ggplotGrob(plots[[i]])
+    panel_idx <- g$layout[g$layout$name == "panel", ]
+    g$heights[panel_idx$t] <- grid::unit(panel_heights[i], "in")
+    g$widths[panel_idx$l]  <- grid::unit(panel_width, "in")
+    g
+  })
+
+  combined <- Reduce(function(a, b) rbind(a, b, size = "first"), grobs)
+
+  width  <- grid::convertWidth(sum(combined$widths),   "in", valueOnly = TRUE)
+  height <- grid::convertHeight(sum(combined$heights), "in", valueOnly = TRUE)
+
+  grDevices::pdf(filename, width = width, height = height, bg = "transparent")
+  grid::grid.draw(combined)
+  grDevices::dev.off()
+}
+
+
 # =============================================================================
 # 4. Data Quality & Imputation
 #    Used by: OW_imputation_sPCA_LDA.R, OW_dose_response.R
@@ -1039,23 +1066,56 @@ loocv <- function(model, reference_group, beta = 1) {
 }
 
 
+#' Assign Cross-Validation Folds at the Group (Subject) Level
+#'
+#' Maps each observation to a fold such that all observations sharing a
+#' \code{group_vec} value (e.g. a mouse's baseline and withdrawal rows) land in
+#' the same fold. This gives subject-grouped / leave-one-subject-out CV so that
+#' no subject is split across train and test.
+#'
+#' @param group_vec Vector of group ids (e.g. mouse_id), one per observation.
+#' @param k_folds Integer. Requested number of folds; capped at the number of
+#'   unique groups. Default 10.
+#' @param seed Integer. Random seed set before shuffling groups. Default 42.
+#'
+#' @return Integer vector, one fold id per observation (same length and order as
+#'   \code{group_vec}); observations with the same group id share a fold.
+#'
+#' @export
+assign_folds_by_group <- function(group_vec, k_folds = 10L, seed = 42L) {
+  groups <- unique(group_vec)
+  k      <- min(k_folds, length(groups))
+
+  set.seed(seed)
+  shuffled    <- sample(groups)
+  group_fold  <- stats::setNames(rep_len(seq_len(k), length(shuffled)), shuffled)
+
+  unname(group_fold[match(group_vec, names(group_fold))])
+}
+
+
 #' K-Fold Cross-Validation for 2-Group sPLS-DA
 #'
-#' Runs k-fold cross-validation on a fitted \code{mixOmics::splsda} model using
-#' centroid distance classification up to a specified component, and returns
-#' classification performance metrics and a confusion matrix heatmap. Follows
-#' the same design as the k-fold CV in \code{run_or_pipeline()} (OW_dose_response.R):
-#' default k=10, fixed seed, and k is capped at the smallest class size so no
-#' fold is empty for any class. For models with three or more outcome classes use
-#' \code{\link{loocv_multiclass}} instead.
+#' Runs subject-grouped k-fold cross-validation on a fitted
+#' \code{mixOmics::splsda} model using centroid distance classification up to a
+#' specified component, and returns classification performance metrics and a
+#' confusion matrix heatmap. Folds are assigned at the \code{group} (e.g. mouse)
+#' level via \code{\link{assign_folds_by_group}} so that all observations from a
+#' subject stay together (no within-subject leakage). The model is refit on each
+#' training fold and held-out observations are classified, mirroring the design
+#' of the manual k-fold CV in \code{run_or_pipeline()} (OW_dose_response.R).
+#' For models with three or more outcome classes use \code{\link{loocv_multiclass}}.
 #'
 #' @param model A fitted \code{mixOmics::splsda} model object with exactly two
 #'   outcome levels in \code{model$Y}.
 #' @param reference_group Character. The positive class level in \code{model$Y}
 #'   used as the reference when computing precision, recall, and F-beta.
-#' @param k_folds Integer. Number of folds. Capped at the smallest class size
-#'   to ensure every fold contains at least one observation per class.
-#'   Default 10.
+#' @param group Vector of subject ids (e.g. mouse_id) aligned by position to the
+#'   rows of \code{model$X} / \code{model$Y}. All observations sharing an id are
+#'   kept in the same fold. If \code{NULL}, each observation is its own group
+#'   (standard observation-level folds).
+#' @param k_folds Integer. Number of folds, capped at the number of unique
+#'   groups. Default 10.
 #' @param seed Integer. Random seed set before fold assignment for
 #'   reproducibility. Default 42.
 #' @param ncomp Integer. Number of sPLS-DA components to use for classification.
@@ -1070,14 +1130,14 @@ loocv <- function(model, reference_group, beta = 1) {
 #'   \code{fig_conf_matrix} (a ggplot2 confusion matrix tile plot). Structure
 #'   is identical to \code{\link{loocv}} for drop-in compatibility.
 #'
-#' @seealso \code{\link{loocv}}, \code{\link{loocv_multiclass}}
-#' @importFrom mixOmics perf
+#' @seealso \code{\link{loocv}}, \code{\link{loocv_multiclass}}, \code{\link{assign_folds_by_group}}
+#' @importFrom mixOmics splsda
 #' @importFrom dplyr group_by mutate ungroup
 #' @importFrom ggplot2 ggplot aes geom_tile geom_text annotate scale_fill_gradient
 #'   labs theme_minimal theme element_blank element_text coord_equal
 #'
 #' @export
-kfold_splsda <- function(model, reference_group, k_folds = 10L, seed = 42L, ncomp = 2L, beta = 1) {
+kfold_splsda <- function(model, reference_group, group = NULL, k_folds = 10L, seed = 42L, ncomp = 2L, beta = 1) {
 
   # Validate reference_group
   group_levels <- levels(model$Y)
@@ -1101,27 +1161,41 @@ kfold_splsda <- function(model, reference_group, k_folds = 10L, seed = 42L, ncom
          " (the number of components in the fitted model). Got: ", ncomp, ".")
   }
 
-  # Cap k at the smallest class size so no fold is empty for any class.
-  # Mirrors OW_dose_response.R run_or_pipeline() lines 408-409:
-  #   min_class_n <- min(table(y_ord)); k_folds <- min(k_folds, min_class_n)
-  min_class_n <- min(table(model$Y))
-  k_folds     <- min(k_folds, min_class_n)
+  # Subject-grouped k-fold CV. mixOmics::perf() accepts only an integer fold
+  # count (no custom/grouped folds), so fold assignment and the refit/predict
+  # loop are done manually. Folds are assigned at the `group` (e.g. mouse) level
+  # via assign_folds_by_group() so a subject's observations never split across
+  # train and test. When group is NULL each observation is its own group.
+  if (is.null(group)) group <- seq_along(model$Y)
+  if (length(group) != length(model$Y)) {
+    stop("`group` must have one entry per observation (length(model$Y) = ",
+         length(model$Y), "). Got length ", length(group), ".")
+  }
 
-  # Run k-fold cross-validation using mixOmics::perf() with Mfold validation.
-  # This refits the sPLS-DA on each training fold and predicts held-out
-  # observations using centroid distance, equivalent to the manual fold loop
-  # in run_or_pipeline() but using the mixOmics-native interface for sPLS-DA.
-  set.seed(seed)
-  perf.result <- mixOmics::perf(
-    model,
-    validation = "Mfold",
-    folds      = k_folds,
-    dist       = "centroids.dist"
-  )
+  fold_ids <- assign_folds_by_group(group, k_folds = k_folds, seed = seed)
 
-  comp_label <- paste0("comp", ncomp)
-  predicted  <- as.factor(perf.result$class$centroids.dist[, , comp_label])
-  actual     <- model$Y
+  # Refit the sPLS-DA on each training fold (same recipe as the fitted model:
+  # max_ncomp components, non-sparse) and classify the held-out fold via centroid
+  # distance. Pool predicted and actual labels across folds.
+  predicted <- character(0)
+  actual    <- character(0)
+  for (f in sort(unique(fold_ids))) {
+    test_idx  <- which(fold_ids == f)
+    train_idx <- which(fold_ids != f)
+
+    fold_fit <- mixOmics::splsda(
+      model$X[train_idx, , drop = FALSE],
+      model$Y[train_idx],
+      ncomp = max_ncomp
+    )
+
+    fold_pred <- predict(fold_fit, newdata = model$X[test_idx, , drop = FALSE])
+    predicted <- c(predicted, as.character(fold_pred$class$centroids.dist[, ncomp]))
+    actual    <- c(actual,    as.character(model$Y[test_idx]))
+  }
+
+  predicted <- factor(predicted, levels = group_levels)
+  actual    <- factor(actual,    levels = group_levels)
 
   # Build confusion matrix
   conf.mat <- table(
@@ -1503,10 +1577,12 @@ plot_or_latent_diagram <- function(res, n_pts = 400L, x_pad = 1.5) {
                         linetype = "dashed", color = "grey40", linewidth = 0.6) +
     ggplot2::geom_rug(data  = or_scores,
                       ggplot2::aes(x = eta_score, color = dose),
-                      sides = "b", alpha = 0.6, linewidth = 0.35) +
+                      sides = "b", alpha = 0.6, linewidth = 0.35,
+                      length = ggplot2::unit(0.1, "npc")) +
     ggplot2::scale_color_manual(values = pal,
                                 labels = dose_labels,
                                 name   = "Dose") +
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.13, 0.05))) +
     ggplot2::labs(x = NULL,
                   y = "Density") +
     ggplot2::theme_classic(base_size = 12) +

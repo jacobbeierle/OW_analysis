@@ -28,7 +28,7 @@ source("src/utils.R")
 # Delta scores: per-mouse change from baseline (withdrawal - naive), already
 # imputed and completed across all timepoints.
 data.nextflow_delta <- read.csv("results/all_mouse_imputed_completed_deltas.csv")
-
+data.nextflow <- read.csv("results/all_mice_imputed.csv")
 
 # =============================================================================
 # Survey Plot 1: Top 100 Features by Cross-Strain Variance
@@ -195,3 +195,47 @@ delta_stats(data.nextflow_delta$bin_sum_30_locomotion_distance_cm_threshold,  da
 delta_stats(data.nextflow_delta$bin_sum_30_sap_bout_behavior,                 data.nextflow_delta$strain)
 delta_stats(data.nextflow_delta$bin_sum_30_wall_facing_time_secs,             data.nextflow_delta$strain)
 delta_stats(data.nextflow_delta$bin_sum_30_rearing_supported_bout_behavior,   data.nextflow_delta$strain)
+
+
+# =============================================================================
+# Publication Figures: Individual Feature Plots
+# =============================================================================
+
+# plot_delta() builds a single-feature summary bar plot with jittered individual
+# points and saves it as a fixed-panel PDF. Panel dimensions are kept constant
+# across all figures so they align in the manuscript layout.
+#
+# Arguments:
+#   df        — data frame containing the feature and a "strain" column
+#   yaxis     — column name of the feature to plot (also used as the output filename)
+#   yaxis_lab — display label for the y-axis (supports bquote expressions)
+#   x_axis    — grouping variable for the x-axis; defaults to "strain"
+#   width     — panel width in inches (default 1.25)
+#   height    — panel height in inches (default 2.5)
+plot_baseline <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1.25, height = 2.5) {
+  p1 <- df %>%
+    ggplot(aes(x = .data[[x_axis]], y = .data[[yaxis]],
+               group = .data[["strain"]], fill = .data[["strain"]])) +
+    stat_summary(geom = "col") +
+    geom_jitter(height = 0, width = 0.15, alpha = .3) +
+    stat_summary(geom = "errorbar", width = 0.5) +
+    labs(y = bquote(bold(~ .(yaxis_lab))),
+         x = NULL) +
+    scale_fill_manual(values = strain_delta.colors) +
+    theme_strain_deltas() +
+    theme(strip.text = element_text(size = rel(1.3), face = "bold"))
+  
+  print_fixed_panel_size(p1,
+                         paste0("results/preprint_figures/strain_deltas/", yaxis, "_baseline_behavior.pdf"),
+                         width = .75, height = height)
+}
+
+# Locomotion is converted from cm to metres before plotting.
+data.nextflow.loco <- data.nextflow %>%
+  mutate(bin_sum_30_locomotion_distance_cm_threshold = bin_sum_30_locomotion_distance_cm_threshold / 100)
+
+# --- Generate one PDF per selected phenotype ---
+
+#locomotion
+plot_baseline(data.nextflow.loco |> filter(tx == "Naive"), "bin_sum_30_locomotion_distance_cm_threshold", "Locomotion (m)")
+

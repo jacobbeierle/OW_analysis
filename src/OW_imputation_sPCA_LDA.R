@@ -45,6 +45,8 @@ sPLSDA.height <- 2
 # Factor level order used when re-labelling confusion-matrix axes.
 dose_order <- c("Naive", "10-50_1/day")
 
+set.seed(42)
+
 
 # =============================================================================
 # Data Import and Filtering
@@ -180,6 +182,25 @@ write.csv(data.nextflow.all_mouse_imputed_completed_deltas, "results/all_mouse_i
 
 
 # =============================================================================
+# All Mice Baseline: sPCA 
+# =============================================================================
+
+# sPCA_sPLSDA_by_group() handles feature scaling, sPCA component selection,
+# sPLS-DA fitting, scatter plots, and loading plots internally.
+sPCA_all_mice_baseline <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed |> filter(tx == "Naive"), obs_id_col = "network_filename", contrast_col = "strain",
+                                      var_threshold = sPCA_var_goal , first_pheno_col = 6,
+                                      sPLSDA_color_var = "strain", sPLSDA_color_palette = strain_delta.colors,
+                                      spca_color_var = "strain", spca_color_palette = strain_delta.colors)
+
+#sPCA figures
+print_fixed_panel_size(sPCA_all_mice_baseline$fig_spca_scatter, "results/preprint_figures/sPCA_plots/all_mice_baseline_sPCA.pdf", sPCA.width, sPCA.height)
+print_fixed_panel_size(sPCA_all_mice_baseline$fig_spca_explained_var, "results/preprint_figures/sPCA_plots/all_mice_baseline_PC_var_explained.pdf")
+#sPCA tables
+write.csv(sPCA_all_mice_baseline$df_spca_scores, "results/preprint_figures/sPCA_plots/all_mice_baseline_PC_values.csv", row.names = FALSE)
+write.csv(sPCA_all_mice_baseline$df_spca_feature_loadings, "results/preprint_figures/sPCA_plots/all_mice_baseline_PC_feature_loadings.csv")
+
+
+# =============================================================================
 # All Mice: sPCA / sPLS-DA Models
 # =============================================================================
 
@@ -190,7 +211,8 @@ sPCA_all_mice <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed, obs_id_col = "n
                                       sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors,
                                       spca_color_var = "tx", spca_color_palette = withdrawal_colors)
 
-all_mice_kfold <- kfold_splsda(sPCA_all_mice$model_sPLSDA, reference_group = "10-50_1/day")
+all_mice_kfold <- kfold_splsda(sPCA_all_mice$model_sPLSDA, reference_group = "10-50_1/day",
+                               group = data.nextflow.all_imputed$mouse_id)
 all_mice_kfold$fig_conf_matrix <- all_mice_kfold$fig_conf_matrix +
   ggplot2::scale_x_discrete(limits = dose_order, labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal")) +
   ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
@@ -257,7 +279,8 @@ for(i in 1:length(unique(strains$strains))){
                                                           sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
 
 
-  strain_specific_kfold <- kfold_splsda(sPCA_strain_specific$model_sPLSDA, reference_group = "10-50_1/day")
+  strain_specific_kfold <- kfold_splsda(sPCA_strain_specific$model_sPLSDA, reference_group = "10-50_1/day",
+                                        group = data.nextflow.strain_specific_imputed$mouse_id)
   strain_specific_kfold$fig_conf_matrix <- strain_specific_kfold$fig_conf_matrix +
     ggplot2::scale_x_discrete(limits = dose_order, labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal")) +
     ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
@@ -311,7 +334,8 @@ sPCA_strain_deltas <- sPCA_sPLSDA_by_group(data.nextflow.all_mouse_imputed_compl
                                            spca_color_var = "strain", spca_color_palette = strain_delta.colors,
                                            sPLSDA_color_var = "strain", sPLSDA_color_palette = strain_delta.colors,
                                            )
-delta_high_low_kfold <- kfold_splsda(sPCA_strain_deltas$model_sPLSDA, reference_group = "Low")
+delta_high_low_kfold <- kfold_splsda(sPCA_strain_deltas$model_sPLSDA, reference_group = "Low",
+                                     group = data.nextflow.all_mouse_imputed_completed_deltas.with_activity$mouse_id)
 
 #sPCA figures
 print_fixed_panel_size(sPCA_strain_deltas$fig_spca_scatter, "results/preprint_figures/sPCA_plots/deltas/all_mice_sPCA.pdf", sPCA.width, sPCA.height)
@@ -380,12 +404,14 @@ data.nextflow.all_imputed.with_activity <- data.nextflow.all_imputed |>   mutate
   relocate(activity)
 
 # --- High activity strains ---
-sPCA_high_activity_mice <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed.with_activity |> filter(activity == "High"),
+high_activity_df <- data.nextflow.all_imputed.with_activity |> filter(activity == "High")
+sPCA_high_activity_mice <- sPCA_sPLSDA_by_group(high_activity_df,
                                                  obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
                                                  var_threshold = sPCA_var_goal , first_pheno_col = 7,
                                                  spca_color_var = "tx", spca_color_palette = withdrawal_colors,
                                                  sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
-high_activity_kfold <- kfold_splsda(sPCA_high_activity_mice$model_sPLSDA, reference_group = "10-50_1/day")
+high_activity_kfold <- kfold_splsda(sPCA_high_activity_mice$model_sPLSDA, reference_group = "10-50_1/day",
+                                    group = high_activity_df$mouse_id)
 high_activity_kfold$fig_conf_matrix <- high_activity_kfold$fig_conf_matrix +
   ggplot2::scale_x_discrete(limits = dose_order, labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal")) +
   ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
@@ -408,13 +434,15 @@ print_fixed_panel_size(high_activity_kfold$fig_conf_matrix, "results/preprint_fi
 write.csv(high_activity_kfold$performance_summary, "results/preprint_figures/sPLS-DA_plots/conf_matrix/high_activity_sPLS-DA_kfold_summary.csv", row.names = FALSE)
 
 # --- Low activity strains ---
-sPCA_low_activity_mice <- sPCA_sPLSDA_by_group(data.nextflow.all_imputed.with_activity |> filter(activity == "Low"),
+low_activity_df <- data.nextflow.all_imputed.with_activity |> filter(activity == "Low")
+sPCA_low_activity_mice <- sPCA_sPLSDA_by_group(low_activity_df,
                                              obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
                                              var_threshold = sPCA_var_goal , first_pheno_col = 7,
                                              spca_color_var = "tx", spca_color_palette = withdrawal_colors,
                                              sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors)
 
-low_activity_kfold <- kfold_splsda(sPCA_low_activity_mice$model_sPLSDA, reference_group = "10-50_1/day")
+low_activity_kfold <- kfold_splsda(sPCA_low_activity_mice$model_sPLSDA, reference_group = "10-50_1/day",
+                                   group = low_activity_df$mouse_id)
 low_activity_kfold$fig_conf_matrix <- low_activity_kfold$fig_conf_matrix +
   ggplot2::scale_x_discrete(limits = dose_order, labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal")) +
   ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
@@ -533,12 +561,20 @@ list.files(
 # Cross-Group Model Performance: Build Performance Matrix
 # =============================================================================
 
-# Off-diagonal cells in this matrix fit a fresh sPLS-DA per (model_group,
-# test_group) pair using the most generous feature set possible:
+# Off-diagonal cells fit a fresh sPLS-DA per (model_group, test_group) pair
+# using the most generous feature set possible:
 #   - passes the NA threshold in the model group
 #   - passes the NA threshold in the test group
 #   - non-zero variance in the model group (enforced by sPCA_sPLSDA_by_group)
 # Diagonal cells use pre-computed k-fold CV metrics from the compiled CSV.
+#
+# Off-diagonal cells are routed to avoid data leakage where model and test
+# groups share mice (see fit_and_predict / is_exception1 below):
+#   - Exception 1 (model group contains the test group): k-fold CV that
+#     withholds only the test mice from training (fit_pair_model_kfold).
+#   - Exception 2 (test group contains the model's training mice) and disjoint
+#     pairs: train on the full model group, predict the test group with the
+#     model's own training mice excluded (fit_pair_model).
 
 # Build a lookup of k-fold CV self-performance metrics, keyed by model name.
 # The compiled CSV is written at the section above, immediately before this section.
@@ -589,19 +625,10 @@ get_group_data <- function(group_name) {
 # come after metadata in the data frame so that first_pheno_col is correct.
 meta_cols <- c("mouse_id", "sex", "tx", "strain", "network_filename")
 
-# Build a fitted model + training scale for an off-diagonal cell.
-fit_pair_model <- function(model_name, test_name) {
-  feat_set <- intersect(na_pass_per_group[[model_name]],
-                        na_pass_per_group[[test_name]])
-
-  train_raw <- get_group_data(model_name) |>
-    dplyr::select(dplyr::any_of(meta_cols), dplyr::all_of(feat_set))
-  train_imputed <- median_imputation_by_strain_and_tx(train_raw)
-
-  test_raw <- get_group_data(test_name) |>
-    dplyr::select(dplyr::any_of(meta_cols), dplyr::all_of(feat_set))
-  test_imputed <- median_imputation_by_strain_and_tx(test_raw)
-
+# Core: fit an sPLS-DA on train_imputed, predict test_imputed in the training
+# z-score space, and return per-observation actual vs predicted tx labels.
+# Shared by every off-diagonal path (Exception 1, Exception 2, and disjoint).
+fit_and_predict <- function(train_imputed, test_imputed) {
   first_pheno_col <- length(intersect(meta_cols, colnames(train_imputed))) + 1
 
   sPCA_fit <- sPCA_sPLSDA_by_group(
@@ -631,7 +658,114 @@ fit_pair_model <- function(model_name, test_name) {
            test_feat_mat, tr_center, tr_sd, SIMPLIFY = FALSE)
   )
 
-  list(model = fit_model, test_scaled = test_scaled, test_imputed = test_imputed)
+  pred         <- predict(fit_model, newdata = test_scaled)
+  pred_classes <- pred$class$centroids.dist[, 2]
+
+  data.frame(
+    actual    = as.character(test_imputed$tx),
+    predicted = as.character(pred_classes),
+    stringsAsFactors = FALSE
+  )
+}
+
+# Compute the cell's accuracy / sensitivity / specificity / F1 from pooled
+# actual vs predicted tx labels, with "10-50_1/day" (withdrawal) as positive.
+cell_metrics <- function(model_name, test_name, actual, predicted) {
+  tx_levels <- levels(as.factor(actual))
+  cm <- caret::confusionMatrix(
+    positive = "10-50_1/day",
+    factor(predicted, levels = tx_levels),
+    factor(actual,    levels = tx_levels)
+  )
+  data.frame(
+    model       = model_name,
+    strain      = test_name,
+    accuracy    = cm[["overall"]][["Accuracy"]],
+    sensitivity = cm$byClass["Sensitivity"],
+    specificity = cm$byClass["Specificity"],
+    f1          = cm$byClass["F1"]
+  )
+}
+
+# Strains whose mice trained a given model. Used to exclude those mice from an
+# aggregate test set so a model is never scored on a mouse it trained on.
+model_strains <- function(model_name) {
+  switch(model_name,
+    "All"  = unique(as.character(data.nextflow.raw$strain)),
+    "High" = high_strains,
+    "Low"  = low_strains,
+    model_name
+  )
+}
+
+# TRUE for off-diagonal cells where the model group is a strict superset of the
+# test group (the model would otherwise train on the mice it is scored on):
+#   All  model x any other group
+#   High model x an individual high-activity strain
+#   Low  model x an individual low-activity strain
+is_exception1 <- function(model_name, test_name) {
+  (model_name == "All") ||
+  (model_name == "High" && test_name %in% high_strains) ||
+  (model_name == "Low"  && test_name %in% low_strains)
+}
+
+# Off-diagonal (non-Exception-1) cell: train on the full model group, predict
+# the test group with the model's own training mice removed. The removal is a
+# no-op for genuinely disjoint groups and drops the overlap for Exception-2
+# cells (e.g. High model x All test set -> tested only on Low mice).
+fit_pair_model <- function(model_name, test_name) {
+  feat_set <- intersect(na_pass_per_group[[model_name]],
+                        na_pass_per_group[[test_name]])
+
+  train_imputed <- get_group_data(model_name) |>
+    dplyr::select(dplyr::any_of(meta_cols), dplyr::all_of(feat_set)) |>
+    median_imputation_by_strain_and_tx()
+
+  test_imputed <- get_group_data(test_name) |>
+    dplyr::filter(!strain %in% model_strains(model_name)) |>
+    dplyr::select(dplyr::any_of(meta_cols), dplyr::all_of(feat_set)) |>
+    median_imputation_by_strain_and_tx()
+
+  fit_and_predict(train_imputed, test_imputed)
+}
+
+# Exception-1 cell: the test group is contained in the model group. Run k-fold
+# CV that withholds only the test-group mice from training, so each test mouse
+# is classified by a model retrained on the rest of the aggregate (all non-test
+# mice are always retained, keeping the model representative of the aggregate).
+# Predictions are pooled across folds, then scored like any off-diagonal cell.
+fit_pair_model_kfold <- function(model_name, test_name, k_folds = 10L, seed = 42L) {
+  feat_set <- intersect(na_pass_per_group[[model_name]],
+                        na_pass_per_group[[test_name]])
+
+  model_imputed <- get_group_data(model_name) |>
+    dplyr::select(dplyr::any_of(meta_cols), dplyr::all_of(feat_set)) |>
+    median_imputation_by_strain_and_tx()
+
+  # Imputation is per strain x tx median, so the test subgroup's imputed values
+  # match what they are inside the full model group (same strains, same medians).
+  test_imputed <- get_group_data(test_name) |>
+    dplyr::select(dplyr::any_of(meta_cols), dplyr::all_of(feat_set)) |>
+    median_imputation_by_strain_and_tx()
+
+  # Subject-grouped folds over the held-out test mice (keyed by mouse_id), so a
+  # mouse's baseline and withdrawal rows always fall in the same fold.
+  fold_ids <- assign_folds_by_group(test_imputed$mouse_id, k_folds = k_folds, seed = seed)
+
+  pooled <- NULL
+  for (f in sort(unique(fold_ids))) {
+    hold_mice <- unique(test_imputed$mouse_id[fold_ids == f])
+
+    train_fold <- model_imputed |>
+      dplyr::filter(!mouse_id %in% hold_mice)
+    test_fold <- test_imputed |>
+      dplyr::filter(mouse_id %in% hold_mice)
+
+    fold_pred <- fit_and_predict(train_fold, test_fold)
+    pooled <- if (is.null(pooled)) fold_pred else rbind(pooled, fold_pred)
+  }
+
+  pooled
 }
 
 
@@ -653,27 +787,16 @@ for (model_name in all_groups) {
         specificity = self_row$specificity,
         f1          = self_row$f_beta
       )
+    } else if (is_exception1(model_name, test_name)) {
+      # Exception 1: model group contains the test group. Withhold the test mice
+      # via k-fold so the model never trains on the mice it is scored on.
+      preds     <- fit_pair_model_kfold(model_name, test_name)
+      model.acc <- cell_metrics(model_name, test_name, preds$actual, preds$predicted)
     } else {
-      # Off-diagonal: fit a fresh model with the generous feature set
-      fit_out      <- fit_pair_model(model_name, test_name)
-      pred         <- predict(fit_out$model, newdata = fit_out$test_scaled)
-      pred_classes <- pred$class$max.dist[, 2]
-
-      tx_levels <- levels(as.factor(fit_out$test_imputed$tx))
-      cm <- caret::confusionMatrix(
-        positive = "10-50_1/day",
-        factor(pred_classes, levels = tx_levels),
-        factor(fit_out$test_imputed$tx, levels = tx_levels)
-      )
-
-      model.acc <- data.frame(
-        model       = model_name,
-        strain      = test_name,
-        accuracy    = cm[["overall"]][["Accuracy"]],
-        sensitivity = cm$byClass["Sensitivity"],
-        specificity = cm$byClass["Specificity"],
-        f1          = cm$byClass["F1"]
-      )
+      # Off-diagonal (Exception 2 + disjoint): train on the full model group,
+      # predict the test group with the model's own training mice excluded.
+      preds     <- fit_pair_model(model_name, test_name)
+      model.acc <- cell_metrics(model_name, test_name, preds$actual, preds$predicted)
     }
 
     model.loop <- if (is.null(model.loop)) model.acc else rbind(model.loop, model.acc)
@@ -793,7 +916,7 @@ plot.spec_vals <- plot_cross_group_heatmap(cross_group_model_performance, "speci
 plot.f1_vals   <- plot_cross_group_heatmap(cross_group_model_performance, "f1", numbers = TRUE)
 
 #Print the figures
-heatmap.width <- 5.7
+heatmap.width <- 5.9
 heatmap.height <- 5
 #F1
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_F1_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
