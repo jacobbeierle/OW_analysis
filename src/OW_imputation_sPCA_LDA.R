@@ -220,6 +220,7 @@ all_mice_kfold$fig_conf_matrix <- all_mice_kfold$fig_conf_matrix +
 #sPCA figures
 print_fixed_panel_size(sPCA_all_mice$fig_spca_scatter, "results/preprint_figures/sPCA_plots/all_mice_sPCA.pdf", sPCA.width, sPCA.height)
 print_fixed_panel_size(sPCA_all_mice$fig_spca_explained_var, "results/preprint_figures/sPCA_plots/all_mice_PC_var_explained.pdf")
+
 #sPCA tables
 write.csv(sPCA_all_mice$df_spca_scores, "results/preprint_figures/sPCA_plots/all_mice_PC_values.csv", row.names = FALSE)
 write.csv(sPCA_all_mice$df_spca_feature_loadings, "results/preprint_figures/sPCA_plots/all_mice_PC_feature_loadings.csv")
@@ -340,6 +341,23 @@ delta_high_low_kfold <- kfold_splsda(sPCA_strain_deltas$model_sPLSDA, reference_
 #sPCA figures
 print_fixed_panel_size(sPCA_strain_deltas$fig_spca_scatter, "results/preprint_figures/sPCA_plots/deltas/all_mice_sPCA.pdf", sPCA.width, sPCA.height)
 print_fixed_panel_size(sPCA_strain_deltas$fig_spca_explained_var, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC_var_explained.pdf")
+print_fixed_panel_size(sPCA_strain_deltas$fig_splsda_ld1_loadings, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC1_loadings.pdf", width = 20)
+# Top 20 PC2 loadings (selected by |loading|, plotted as signed loading).
+# Styled to match fig_splsda_ld1_loadings.
+fig_spca_pc2_loadings <- sPCA_strain_deltas$df_spca_feature_loadings |>
+  as.data.frame() |>
+  tibble::rownames_to_column(var = "Feature") |>
+  dplyr::slice_max(order_by = abs(PC2), n = 20) |>
+  dplyr::arrange(dplyr::desc(PC2)) |>
+  dplyr::mutate(Feature = factor(Feature, levels = Feature)) |>
+  ggplot2::ggplot(ggplot2::aes(x = Feature, y = PC2)) +
+  ggplot2::geom_bar(stat = "identity", color = "black") +
+  ggplot2::theme_classic(base_size = 12) +
+  ggplot2::labs(x = "Feature", y = "Loading") +
+  ggplot2::theme(axis.text.x  = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5),
+                 axis.title.x = ggplot2::element_text(size = 14),
+                 axis.title.y = ggplot2::element_text(size = 14))
+print_fixed_panel_size(fig_spca_pc2_loadings, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC2_top20_loadings.pdf", width = 20)
 #sPCA tables
 write.csv(sPCA_strain_deltas$df_spca_scores, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC_values.csv", row.names = FALSE)
 write.csv(sPCA_strain_deltas$df_spca_feature_loadings, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC_feature_loadings.csv")
@@ -854,7 +872,7 @@ plot_cross_group_heatmap <- function(df, measure, cell_size = 8, numbers = FALSE
     cell_fun <- function(j, i, x, y, width, height, fill) {
       grid.text(sprintf("%.2f", mat[i, j]), x, y,
                 gp = gpar(fontsize = 8,
-                          col = ifelse(mat[i, j] < 0.6, "white", "black")))
+                          col = ifelse(mat[i, j] < 0.6, "black", "white")))
     }
   } else {
     cell_fun <- NULL

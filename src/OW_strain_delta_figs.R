@@ -171,6 +171,8 @@ plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_behavior", "S
 
 plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (sec)")
 
+#Speed
+plot_delta(data.nextflow_delta, "speed_variance_30m", "Speed Variance")
 
 # =============================================================================
 # Statistics: Strain Effects on Individual Measures
