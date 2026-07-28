@@ -47,7 +47,7 @@ data.nextflow.raw$tx[grep("aseline", data.nextflow.raw$network_filename)] <- "Na
 data.nextflow.3dose_4strains <- data.nextflow.raw %>%
   filter(tx == "Naive" | tx == "10-50_1/day" | tx == "20-100_2/day") %>%
   filter( (inter_inj == 30 & tx == "Naive") | inter_inj == 120 ) %>%
-  filter(strain == "129S1/SvlmJ" | strain =="BALB/cJ" | strain == "C57BL/6J" | strain == "DBA/2J") %>%
+  filter(strain == "129S1/SvImJ" | strain =="BALB/cJ" | strain == "C57BL/6J" | strain == "DBA/2J") %>%
   dplyr::select(!x0:x149) %>%
   dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))
 
@@ -1164,6 +1164,179 @@ for (m in names(acute_models)) {
                          paste0(out_path, "acute_latent_diagram.pdf"), 4, 1.4)
   print_fixed_panel_size(build_acute_probbars(res, proj, acute_ids),
                          paste0(out_path, "acute_pred_probabilities.pdf"), 4, 2.5)
+}
+
+
+# =============================================================================
+# Map NAL withdrawal observations onto CLM models
+# =============================================================================
+
+#
+# The "NAL" cohort is a held-out C57BL/6J treatment group that was NOT used to
+# train any model. As with the Acute projection above, we push these mice through
+# the already-fitted All-strains and C57BL/6J CLMs (no refit, no leakage) to assign
+# each mouse a latent withdrawal score (eta') and a predicted dose class, then
+# compare them to the training mice. The generic helpers project_onto_or() and
+# make_acute_table() are reused verbatim; only the summary/figure builders are
+# re-labelled for NAL.
+
+# ---- Step 2: Build and impute the NAL cohort (same approach as training) ----
+# Mirror the 3-dose / 4-strain column selection so metadata and feature columns
+# match the training frame. NOTE: unlike the Acute cohort (inter_inj == 120), the
+# NAL C57BL/6J mice all have inter_inj == 30, so the filter uses 30 here (120 would
+# return 0 rows). Do NOT re-run NA filtering: the fitted models dictate the feature
+# set; the NAL frame only needs to supply those features.
+data.nextflow.nal <- data.nextflow.raw %>%
+  filter(tx == "NAL", inter_inj == 30, strain == "C57BL/6J") %>%
+  dplyr::select(!x0:x149) %>%
+  dplyr::select(!c(ll, inter_inj, file_name, pen_id, cohort))
+
+# Median-impute by strain x tx (a single C57BL/6J x NAL group here). Any feature
+# that is all-NA across the cohort stays NaN and is caught by project_onto_or().
+data.nextflow.nal_imputed <- median_imputation_by_strain_and_tx(data.nextflow.nal)
+
+
+# ---- Step 4: Cohort summary (per-mouse table reuses make_acute_table) ----
+# Same structure as make_acute_summary(); only the NAL-specific metric labels differ.
+make_nal_summary <- function(res, proj) {
+  train_means <- tapply(res$or_scores$eta_score, res$or_scores$dose, mean)
+  class_frac  <- as.numeric(
+    table(factor(proj$pred_class, levels = res$dose_levels)) / length(proj$eta)
+  )
+  data.frame(
+    metric = c(paste0("train_mean_eta_", res$dose_levels),
+               "nal_mean_eta", "nal_median_eta",
+               paste0("nal_frac_pred_", res$dose_levels)),
+    value  = round(c(as.numeric(train_means[res$dose_levels]),
+                     mean(proj$eta), median(proj$eta),
+                     class_frac), 4)
+  )
+}
+
+
+# ---- Step 5: Standalone comparison figures (model figures left untouched) ----
+# NAL placed right after Naive; coloured grey (extend the palette locally so utils.R
+# is untouched).
+nal_group_levels <- c("Naive", "NAL", "10-50_1/day", "20-100_2/day")
+nal_colors       <- c(withdrawal_dose_response_colors, "NAL" = "#7A7A7A")
+
+# 5a. Latent-score strip: training scores + NAL, ordered Naive -> NAL -> Low -> High.
+build_nal_strip <- function(res, proj) {
+  comb <- rbind(
+    data.frame(dose = as.character(res$or_scores$dose),
+               eta_score = res$or_scores$eta_score),
+    data.frame(dose = "NAL", eta_score = proj$eta)
+  )
+  comb$dose <- factor(comb$dose, levels = nal_group_levels)
+  labels    <- c(res$dose_labels, "NAL" = "NAL")
+
+  ggplot(comb, aes(x = eta_score, y = dose, color = dose)) +
+    geom_vline(xintercept = res$thresholds,
+               linetype = "dashed", color = "grey40", linewidth = 0.6) +
+    geom_jitter(width = 0, height = 0.15, alpha = 0.6, size = 2.25) +
+    stat_summary(geom = "crossbar",
+                 fun = mean, fun.min = mean, fun.max = mean,
+                 width = 0.4, color = "black", linewidth = 0.5) +
+    labs(x = "Latent Withdrawal Score", y = NULL) +
+    theme_strain_deltas() +
+    theme(
+      axis.text.y  = element_text(angle = 0, color = "black"),
+      axis.text.x  = element_text(color = "black"),
+      axis.ticks.x = element_line(),
+      axis.title.x = element_text(size = 12, face = "bold"),
+      legend.position = "none"
+    ) +
+    scale_color_manual(values = nal_colors) +
+    scale_y_discrete(limits = nal_group_levels, labels = labels)
+}
+
+# 5b. Latent density + rug: plot_or_latent_diagram() look extended with a 4th
+#     (NAL) logistic density curve and rug, built standalone.
+build_nal_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5) {
+  all_scores <- rbind(
+    data.frame(eta_score = res$or_scores$eta_score,
+               dose = as.character(res$or_scores$dose)),
+    data.frame(eta_score = proj$eta, dose = "NAL")
+  )
+  all_scores$dose <- factor(all_scores$dose, levels = nal_group_levels)
+
+  eta_vec     <- all_scores$eta_score
+  x_seq       <- seq(min(eta_vec) - x_pad, max(eta_vec) + x_pad, length.out = n_pts)
+  group_means <- tapply(all_scores$eta_score, all_scores$dose, mean)
+
+  dens_df <- do.call(rbind, lapply(nal_group_levels, function(grp) {
+    data.frame(x    = x_seq,
+               y    = stats::dlogis(x_seq, location = group_means[grp], scale = 1),
+               dose = factor(grp, levels = nal_group_levels))
+  }))
+  labels <- c(res$dose_labels, "NAL" = "NAL")
+
+  ggplot() +
+    geom_line(data = dens_df, aes(x = x, y = y, color = dose), linewidth = 0.9) +
+    geom_vline(xintercept = res$thresholds,
+               linetype = "dashed", color = "grey40", linewidth = 0.6) +
+    geom_rug(data = all_scores, aes(x = eta_score, color = dose),
+             sides = "b", alpha = 0.6, linewidth = 0.35,
+             length = unit(0.1, "npc")) +
+    scale_color_manual(values = nal_colors,
+                       labels = labels, name = "Dose") +
+    scale_y_continuous(expand = expansion(mult = c(0.13, 0.05))) +
+    labs(x = "Latent Withdrawal Score", y = "Density") +
+    theme_classic(base_size = 12) +
+    theme(legend.position = "right",
+          axis.title = element_text(size = 12, face = "bold"),
+          axis.text  = element_text(color = "black"))
+}
+
+# 5c. Predicted-probability stacked bars: one bar per NAL mouse, ordered by eta'.
+build_nal_probbars <- function(res, proj, mouse_ids) {
+  K <- length(res$dose_levels)
+  prob_long <- data.frame(
+    mouse = rep(mouse_ids, times = K),
+    dose  = factor(rep(res$dose_levels, each = length(mouse_ids)),
+                   levels = res$dose_levels),
+    prob  = as.numeric(proj$probs)
+  )
+  prob_long$mouse <- factor(prob_long$mouse,
+                            levels = mouse_ids[order(proj$eta)])
+
+  ggplot(prob_long, aes(x = mouse, y = prob, fill = dose)) +
+    geom_col(color = "black", linewidth = 0.2) +
+    scale_fill_manual(values = withdrawal_dose_response_colors,
+                      labels = res$dose_labels, name = "Predicted class") +
+    labs(x = "NAL mouse (ordered by latent score)",
+         y = "Predicted probability") +
+    theme_classic(base_size = 12) +
+    theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 8),
+          axis.title  = element_text(size = 12, face = "bold"))
+}
+
+
+# ---- Step 6: Project through both models and write outputs ----
+nal_out_base <- paste0(or_base_path, "nal_projection/")
+nal_models   <- c("all_strains" = "all_strains", "C57BL6J" = "C57BL6J")
+nal_ids      <- data.nextflow.nal_imputed$mouse_id
+
+nal_proj <- list()
+for (m in names(nal_models)) {
+  res  <- or_results[[nal_models[[m]]]]
+  proj <- project_onto_or(res, data.nextflow.nal_imputed)
+  nal_proj[[m]] <- proj
+
+  out_path <- paste0(nal_out_base, m, "/")
+  dir.create(out_path, showWarnings = FALSE, recursive = TRUE)
+
+  write.csv(make_acute_table(res, proj, nal_ids),
+            paste0(out_path, "nal_projection_scores.csv"), row.names = FALSE)
+  write.csv(make_nal_summary(res, proj),
+            paste0(out_path, "nal_projection_summary.csv"), row.names = FALSE)
+
+  print_fixed_panel_size(build_nal_strip(res, proj),
+                         paste0(out_path, "nal_scores_strip.pdf"), 4, 1.5)
+  print_fixed_panel_size(build_nal_latent(res, proj),
+                         paste0(out_path, "nal_latent_diagram.pdf"), 4, 1.4)
+  print_fixed_panel_size(build_nal_probbars(res, proj, nal_ids),
+                         paste0(out_path, "nal_pred_probabilities.pdf"), 4, 2.5)
 }
 
 

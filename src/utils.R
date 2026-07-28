@@ -82,7 +82,7 @@ tx_shapes <- c("10-50_1/day" = 4, "Naive" = 21)
 # Point shape mapping for the four strains in the multi-strain dose-response design.
 # Used in OW_dose_response.R sPCA and sPLS-DA scatter plots.
 dose_response_strain_shapes <- c(
-  "129S1/SvlmJ" = 23,
+  "129S1/SvImJ" = 23,
   "BALB/cJ"     = 25,
   "C57BL/6J"    = 21,
   "DBA/2J"      = 8
@@ -591,7 +591,8 @@ select_consistent_features <- function(df, zero_tolerance = 0.05) {
 #'   selected from a preliminary standard PCA using `var_threshold`.
 #' @param var_threshold Numeric. Cumulative variance threshold for auto-
 #'   selecting `spca_ncomp`. Default 0.90.
-#' @param spca_max_iter Integer. Max SGCCA iterations. Default 1000.
+#' @param spca_max_iter Integer. Maximum number of iterations for the iterative
+#'   sparse-SVD (NIPALS-type) algorithm used by mixOmics::spca. Default 1000.
 #' @param splsda_ncomp Integer. Number of sPLS-DA components. Default 2.
 #' @param first_pheno_col Integer. Column index where phenotype features begin.
 #'   Default 6.

@@ -316,7 +316,7 @@ data.nextflow.all_mouse_imputed_completed_deltas.with_activity <- left_join(data
           data.frame(mouse_id = baseline$mouse_id,
                      locomotion = baseline$bin_sum_60_locomotion_distance_cm_threshold/100)) %>%
   mutate(activity = case_when(
-    strain == "129S1/SvlmJ" ~ "Low",
+    strain == "129S1/SvImJ" ~ "Low",
     strain == "A/J" ~ "Low",
     strain == "AKR/J" ~ "Low",
     strain == "BALB/cJ" ~ "Low",
@@ -409,7 +409,7 @@ print_fixed_panel_size(sPCA_strain_deltas_activity$fig_splsda_scatter, "results/
 
 # Add activity label to the imputed (non-delta) dataset for subgroup modelling.
 data.nextflow.all_imputed.with_activity <- data.nextflow.all_imputed |>   mutate(activity = case_when(
-    strain == "129S1/SvlmJ" ~ "Low",
+    strain == "129S1/SvImJ" ~ "Low",
     strain == "A/J" ~ "Low",
     strain == "AKR/J" ~ "Low",
     strain == "BALB/cJ" ~ "Low",
@@ -612,7 +612,7 @@ loocv_key <- function(model_name) {
     "All"  = "all_mice",
     "High" = "high_activity",
     "Low"  = "low_activity",
-    gsub("/", "", model_name)   # strain names: remove "/" (e.g. "129S1/SvlmJ" -> "129S1SvlmJ")
+    gsub("/", "", model_name)   # strain names: remove "/" (e.g. "129S1/SvImJ" -> "129S1SvImJ")
   )
 }
 

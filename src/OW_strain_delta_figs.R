@@ -174,6 +174,53 @@ plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing
 #Speed
 plot_delta(data.nextflow_delta, "speed_variance_30m", "Speed Variance")
 
+
+# =============================================================================
+# Publication Figures (no jitter): Individual Feature Plots
+# =============================================================================
+
+# Identical to plot_delta() but with the geom_jitter layer of individual points
+# removed. Output filenames get a "_nojitter" suffix so they do not overwrite
+# the jittered versions.
+plot_delta_nojitter <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1.25, height = 2.5) {
+  p1 <- df %>%
+    ggplot(aes(x = .data[[x_axis]], y = .data[[yaxis]],
+               group = .data[["strain"]], fill = .data[["strain"]])) +
+    stat_summary(geom = "col") +
+    stat_summary(geom = "errorbar", width = 0.5) +
+    labs(y = bquote(bold(Delta ~ .(yaxis_lab))),
+         x = NULL) +
+    scale_fill_manual(values = strain_delta.colors) +
+    theme_strain_deltas() +
+    theme(strip.text = element_text(size = rel(1.3), face = "bold"))
+
+  print_fixed_panel_size(p1,
+                         paste0("results/preprint_figures/strain_deltas/", yaxis, "_nojitter.pdf"),
+                         width = width, height = height)
+}
+
+# --- Generate one no-jitter PDF per selected phenotype ---
+
+#freezing
+plot_delta_nojitter(data.nextflow_delta, "bin_sum_30_freezing_time_secs", "Freezing time (min)")
+
+#jumping
+plot_delta_nojitter(data.nextflow_delta, "bin_sum_30_jumping_bout_behavior", "Jumping bouts")
+
+#locomotion
+plot_delta_nojitter(data.nextflow_delta.loco, "bin_sum_30_locomotion_distance_cm_threshold", "Locomotion (m)")
+
+plot_delta_nojitter(data.nextflow_delta, "bin_sum_30_sap_bout_behavior", "Stretch attend bouts")
+
+#rearing
+plot_delta_nojitter(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_behavior", "Supported rearing bouts")
+
+plot_delta_nojitter(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (sec)")
+
+#Speed
+plot_delta_nojitter(data.nextflow_delta, "speed_variance_30m", "Speed Variance")
+
+
 # =============================================================================
 # Statistics: Strain Effects on Individual Measures
 # =============================================================================
