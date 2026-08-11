@@ -172,7 +172,7 @@ plot_delta(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_behavior", "S
 plot_delta(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (sec)")
 
 #Speed
-plot_delta(data.nextflow_delta, "speed_variance_30m", "Speed Variance")
+#plot_delta(data.nextflow_delta, "speed_variance_30m", "Speed Variance")
 
 
 # =============================================================================
@@ -218,7 +218,7 @@ plot_delta_nojitter(data.nextflow_delta, "bin_sum_30_rearing_supported_bout_beha
 plot_delta_nojitter(data.nextflow_delta, "bin_sum_30_wall_facing_time_secs", "Wall facing (sec)")
 
 #Speed
-plot_delta_nojitter(data.nextflow_delta, "speed_variance_30m", "Speed Variance")
+#plot_delta_nojitter(data.nextflow_delta, "speed_variance_30m", "Speed Variance")
 
 
 # =============================================================================
@@ -238,12 +238,77 @@ delta_stats <- function(outcome, factor) {
 }
 
 # None of these are normally distributed — Kruskal-Wallis results apply.
-delta_stats(data.nextflow_delta$bin_sum_30_jumping_bout_behavior,             data.nextflow_delta$strain)
-delta_stats(data.nextflow_delta$bin_sum_30_freezing_time_secs,                data.nextflow_delta$strain)
-delta_stats(data.nextflow_delta$bin_sum_30_locomotion_distance_cm_threshold,  data.nextflow_delta$strain)
-delta_stats(data.nextflow_delta$bin_sum_30_sap_bout_behavior,                 data.nextflow_delta$strain)
-delta_stats(data.nextflow_delta$bin_sum_30_wall_facing_time_secs,             data.nextflow_delta$strain)
-delta_stats(data.nextflow_delta$bin_sum_30_rearing_supported_bout_behavior,   data.nextflow_delta$strain)
+jumping_stats <- delta_stats(data.nextflow_delta$bin_sum_30_jumping_bout_behavior,             data.nextflow_delta$strain)
+freezing_stats <- delta_stats(data.nextflow_delta$bin_sum_30_freezing_time_secs,                data.nextflow_delta$strain)
+loco_stats <- delta_stats(data.nextflow_delta$bin_sum_30_locomotion_distance_cm_threshold,  data.nextflow_delta$strain)
+sap_stats <- delta_stats(data.nextflow_delta$bin_sum_30_sap_bout_behavior,                 data.nextflow_delta$strain)
+wallfacing_stats <- delta_stats(data.nextflow_delta$bin_sum_30_wall_facing_time_secs,             data.nextflow_delta$strain)
+rearing_stats <- delta_stats(data.nextflow_delta$bin_sum_30_rearing_supported_bout_behavior,   data.nextflow_delta$strain)
+
+
+# Phenotype label paired with its own test object, so the row label and the
+# statistics on that row cannot drift apart. (They previously did: the label
+# order ran ... sap, rearing, wall_facing while every statistic column ran
+# ... sap, wallfacing, rearing, which swapped the last two rows' labels.)
+kw_results <- list(
+  bin_sum_30_jumping_bout_behavior            = jumping_stats,
+  bin_sum_30_freezing_time_secs               = freezing_stats,
+  bin_sum_30_locomotion_distance_cm_threshold = loco_stats,
+  bin_sum_30_sap_bout_behavior                = sap_stats,
+  bin_sum_30_wall_facing_time_secs            = wallfacing_stats,
+  bin_sum_30_rearing_supported_bout_behavior  = rearing_stats
+)
+
+pull_stat <- function(f, type) vapply(kw_results, f, type, USE.NAMES = FALSE)
+
+# Named delta_stats_table, not delta_stats: the latter is the test function above,
+# and rebinding it here would destroy it — re-running the six calls at lines 241-246
+# on their own would then fail with "could not find function". Matches the
+# delta_stats_headers / delta_stats_formats naming of its siblings below.
+delta_stats_table <- data.frame(
+  `Phenotype`          = names(kw_results),
+  `Shapiro-Wilk p-val` = pull_stat(function(s) s[[1]][["p.value"]], numeric(1)),
+  `Test`               = pull_stat(function(s) s[[2]][["method"]], character(1)),
+  `Chi Squared`        = pull_stat(function(s) s[[2]][["statistic"]][["Kruskal-Wallis chi-squared"]], numeric(1)),
+  `df`                 = pull_stat(function(s) s[[2]][["parameter"]][["df"]], numeric(1)),
+  `Effect of Strain`   = pull_stat(function(s) s[[2]][["p.value"]], numeric(1))
+)
+
+write_csv(delta_stats_table, "results/preprint_figures/tables/delta_phenotype_stats.csv")
+
+# --- Same table as copy-paste ready LaTeX (utils.R §10) ---
+
+# data.frame() mangles the backtick-quoted names above into syntactically valid
+# ones, so the map keys are the mangled forms. Values are literal LaTeX, which
+# is how $\chi^2$ reaches the header unescaped.
+delta_stats_headers <- c(
+  Phenotype          = "Phenotype",
+  Shapiro.Wilk.p.val = "Shapiro-Wilk p-val",
+  Test               = "Test",
+  Chi.Squared        = "$\\chi^2$",
+  df                 = "df",
+  Effect.of.Strain   = "Effect of strain"
+)
+
+delta_stats_formats <- list(
+  Shapiro.Wilk.p.val = latex_sci,
+  # kruskal.test() reports "Kruskal-Wallis rank sum test"; the table only needs
+  # the test name.
+  Test               = function(x) sub(" rank sum test$", "", x),
+  Chi.Squared        = latex_round,
+  df                 = function(x) latex_round(x, 0),
+  Effect.of.Strain   = latex_sci
+)
+
+# resizebox because the phenotype names make this table wider than the text block.
+write_latex_table(delta_stats_table,
+                  "results/preprint_figures/tables/delta_phenotype_stats.txt",
+                  caption       = "Significance testing for effect of strain in individual phenotypes",
+                  label         = "tab:pvals",
+                  header_labels = delta_stats_headers,
+                  col_format    = delta_stats_formats,
+                  resizebox     = TRUE)
+
 
 
 # =============================================================================

@@ -240,81 +240,93 @@ latex_row_labels <- c(
   Total = "All mice"
 )
 
-# Escape the characters LaTeX treats as markup. Strain names only contain "/",
-# which is safe, but this keeps the exporter honest if labels ever change.
-escape_latex <- function(x) {
-  # Park backslashes on a placeholder first, otherwise the braces that
-  # \textbackslash{} introduces get escaped again by the next substitution.
-  x <- gsub("\\", "@BACKSLASH@", x, fixed = TRUE)
-  x <- gsub("([&%$#_{}])", "\\\\\\1", x)
-  x <- gsub("~", "\\textasciitilde{}", x, fixed = TRUE)
-  x <- gsub("^", "\\textasciicircum{}", x, fixed = TRUE)
-  gsub("@BACKSLASH@", "\\textbackslash{}", x, fixed = TRUE)
-}
+# df_to_latex() / write_latex_table() live in utils.R §10.
+write_latex_table(final_collapsed_summary,
+                  "results/preprint_figures/tables/n_sex_collapsed.txt",
+                  caption       = "Sample size",
+                  label         = "tab:n_sex_collapsed",
+                  header_labels = latex_header_labels,
+                  row_labels    = latex_row_labels)
 
-# Render a summary data frame as a standalone LaTeX table. Column count, order
-# and content come from the data frame itself, so this handles the sex-split
-# tables unchanged. To drop columns, dplyr::select() them out before calling.
-summary_to_latex <- function(df,
-                             caption = "Sample size",
-                             label   = "tab:n_sex_collapsed",
-                             na_text = "NA") {
-  df <- as.data.frame(df)
-  
-  header <- unname(latex_header_labels[names(df)])
-  missing_label <- is.na(header)
-  header[missing_label] <- escape_latex(gsub("_", " ", names(df)[missing_label]))
-  
-  # Counts print as integers; pooled rows have no JAX ID, so NA -> na_text.
-  cells <- lapply(df, function(col) {
-    out <- if (is.numeric(col)) formatC(col, format = "d") else escape_latex(as.character(col))
-    out[is.na(col)] <- na_text
-    out
-  })
-  mat <- do.call(cbind, cells)
-  
-  # Relabel the pooled rows and locate the start of that block.
-  keys <- as.character(df[[1]])
-  pooled <- keys %in% names(latex_row_labels)
-  mat[pooled, 1] <- unname(latex_row_labels[keys[pooled]])
-  pooled_start <- if (any(pooled)) min(which(pooled)) else NA_integer_
-  
-  body <- paste(apply(mat, 1, paste, collapse = " & "), "\\\\")
-  if (!is.na(pooled_start) && pooled_start > 1L) {
-    body <- append(body, "\\midrule", after = pooled_start - 1L)
+write_latex_table(sex_final_collapsed_summary,
+                  "results/preprint_figures/tables/n_by_sex.txt",
+                  caption       = "Sample size by sex",
+                  label         = "tab:n_by_sex",
+                  header_labels = latex_header_labels,
+                  row_labels    = latex_row_labels)
+
+
+#---- Ordinal regression model performance (RPS / RPSS) ----
+
+# Re-derived from the CSVs that OW_dose_response.R -> save_or_outputs() already
+# wrote; no models are refit here. Reading the saved outputs means this table
+# can never disagree with the figures built from the same run.
+or_base_path <- "results/preprint_figures/dose_response/OR_modelling/"
+
+# Display label -> model subdirectory. Order here sets the row order.
+# C57BL/6J uses the 3-dose design so every row shares the same three classes
+# (Naive / 10-50_1/day / 20-100_2/day). C57BL6J/4dose adds an Acute class and
+# so is not comparable to the other rows — deliberately excluded.
+or_models <- c(
+  "All mice"    = "all_strains",
+  "129S1/SvImJ" = "129S1SvImJ",
+  "BALB/cJ"     = "BALBcJ",
+  "C57BL/6J"    = "C57BL6J/3dose",
+  "DBA/2J"      = "DBA2J"
+)
+
+# RPS skill score and its bootstrap CI come from OR_rps_summary.csv (long
+# metric/value form); the F-beta and accuracy come from the single "overall"
+# row of OR_kfold_cv_summary.csv. Both lookups are by name rather than by
+# position, and assert they matched exactly one record, so a change to either
+# file's row order or contents fails loudly instead of shifting a column.
+or_performance <- bind_rows(lapply(names(or_models), function(label) {
+  model_path <- file.path(or_base_path, or_models[[label]])
+
+  rps <- read.csv(file.path(model_path, "OR_rps_summary.csv"))
+  get_rps <- function(metric) {
+    value <- rps$value[rps$metric == metric]
+    if (length(value) != 1) {
+      stop("expected one '", metric, "' in ", model_path, "/OR_rps_summary.csv",
+           " but found ", length(value))
+    }
+    value
   }
-  
-  c(
-    "\\begin{table}[htbp]",
-    "\\centering",
-    "\\rowcolors{2}{gray!15}{white}",
-    paste0("\\begin{tabular}{", strrep("c", ncol(df)), "}"),
-    "\\toprule",
-    paste(paste(header, collapse = " & "), "\\\\"),
-    "\\midrule",
-    body,
-    "\\bottomrule",
-    "\\end{tabular}",
-    paste0("\\caption{", caption, "}"),
-    paste0("\\label{", label, "}"),
-    "\\end{table}"
+
+  cv <- read.csv(file.path(model_path, "OR_kfold_cv_summary.csv"))
+  overall <- cv[cv$class == "overall", ]
+  if (nrow(overall) != 1) {
+    stop("expected one 'overall' row in ", model_path,
+         "/OR_kfold_cv_summary.csv but found ", nrow(overall))
+  }
+
+  data.frame(
+    `OR Model`         = label,
+    `RPSS`             = get_rps("RPS_skill_score"),
+    `RPSS lower 2.5`   = get_rps("RPS_skill_CI_lower_2.5"),
+    `RPSS upper 97.5`  = get_rps("RPS_skill_CI_upper_97.5"),
+    `overall F1 beta`  = overall$f_beta,
+    `overall accuracy` = overall$accuracy,
+    check.names        = FALSE
   )
-}
+}))
 
-write_summary_latex <- function(df, file, ...) {
-  lines <- summary_to_latex(df, ...)
-  dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
-  writeLines(lines, file)
-  invisible(lines)
-}
+write_csv(or_performance, "results/preprint_figures/tables/OR_model_metrics.csv")
 
-write_summary_latex(final_collapsed_summary,
-                    "results/preprint_figures/tables/n_sex_collapsed.txt",
-                    caption = "Sample size",
-                    label   = "tab:n_sex_collapsed")
-
-write_summary_latex(sex_final_collapsed_summary,
-                    "results/preprint_figures/tables/n_by_sex.txt",
-                    caption = "Sample size by sex",
-                    label   = "tab:n_by_sex")
+# Column names already read as the wanted headers, so no header_labels map is
+# needed. RPSS keeps the 4 decimals the source CSVs are rounded to; F-beta and
+# accuracy are reported to 2.
+write_latex_table(or_performance,
+                  "results/preprint_figures/tables/OR_model_metrics.txt",
+                  caption    = paste("Performance metrics for ordinal regression",
+                                     "models predicting withdrawal severity"),
+                  label      = "tab:OR_metrics",
+                  col_format = list(
+                    `RPSS`             = function(x) latex_round(x, 4),
+                    `RPSS lower 2.5`   = function(x) latex_round(x, 4),
+                    `RPSS upper 97.5`  = function(x) latex_round(x, 4),
+                    `overall F1 beta`  = function(x) latex_round(x, 2),
+                    `overall accuracy` = function(x) latex_round(x, 2)
+                  ),
+                  resizebox  = TRUE)
 

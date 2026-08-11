@@ -28,9 +28,30 @@ setwd("C:/Users/beierj/OneDrive - The Jackson Laboratory/Desktop/OW_preprint_ana
 
 source("src/utils.R")
 
-# NA-filtering thresholds: c(max % missing per strain, min non-NA observations per strain).
-# Features that exceed either threshold in any strain are excluded before imputation.
-na.filtering.thresholds <- c(25, 3)
+# NA-filtering QC thresholds. Retune the filter by editing these two values here;
+# every call site reads them by name.
+#
+# A feature is imputed only where it is observed robustly enough for a median to
+# mean anything. filter_na_summary() walks a cascade over every strain x tx cell:
+#
+#   1. more than 25% of the cell missing            -> discard the feature
+#   2. else, something missing but < 3 measured     -> discard the feature
+#   3. else                                         -> keep it, impute the NAs
+#
+# One cell hitting branch 1 or 2 removes the feature from this whole analysis
+# group. Both thresholds are inclusive: exactly 25% missing, or exactly 3
+# measured, is acceptable. Branch 2 only fires when something is actually
+# missing -- the 3-observation floor protects the imputation median, so a cell
+# with nothing to impute is never penalised for being small.
+#
+#   cell                                       branch -> feature
+#   20 mice, 12 missing (60% NA, 8 measured)   1      -> DISCARDED (over 25%)
+#   12 mice,  3 missing (25% NA, 9 measured)   3      -> kept, imputed
+#    4 mice,  1 missing (25% NA, 3 measured)   3      -> kept, imputed (at both limits)
+#    3 mice,  1 missing (33% NA, 2 measured)   1      -> DISCARDED (over 25%)
+#    2 mice,  0 missing ( 0% NA, 2 measured)   3      -> kept, nothing to impute
+na.max.pct.missing  <- 25   # branch 1 bar -> filter_na_summary(perc_missing = )
+na.min.observations <- 3    # branch 2 bar -> filter_na_summary(min_n_not_na = )
 
 # Minimum cumulative variance explained required before stopping sPCA component selection.
 sPCA_var_goal <- .90
@@ -147,7 +168,8 @@ write_csv(strain_category_summary, "results/preprint_figures/treatment_summary.c
 # Flag features that exceed the missing-data thresholds in any strain, then
 # remove them from the full dataset before imputation.
 na_summary.all_strains <- make_na_summary(data.nextflow.raw, by_strain = TRUE) %>%
-  filter_na_summary(na.filtering.thresholds)
+  filter_na_summary(perc_missing = na.max.pct.missing,
+                    min_n_not_na = na.min.observations)
 
 data.nextflow.all <- data.nextflow.raw %>%
   dplyr::select(-c(na_summary.all_strains$feature))
@@ -256,7 +278,8 @@ for(i in 1:length(unique(strains$strains))){
   na_summary.strain_specific <- data.nextflow.raw %>%
     filter(strain == strain_name) %>%
     make_na_summary() %>%
-    filter_na_summary(na.filtering.thresholds)
+    filter_na_summary(perc_missing = na.max.pct.missing,
+                      min_n_not_na = na.min.observations)
 
   #Remove features that did not pass NA thresholds for appropriate imputation
   data.nextflow.strain_specific <- data.nextflow.raw %>%
@@ -270,8 +293,8 @@ for(i in 1:length(unique(strains$strains))){
   #Complete missing BL data, then median impute by strain and tx
   data.nextflow.strain_specific_completed_imputed <- complete_and_impute(data.nextflow.strain_specific, "mouse_id", "tx",
                                                              group_cols = c("tx"),
-                                                             value_cols = c(6:ncol(data.nextflow.all) ) )
-  write.csv(data.nextflow.all_completed_imputed, paste0("results/", clean_strain, "_imputed_completed.csv"), row.names = FALSE)
+                                                             value_cols = c(6:ncol(data.nextflow.strain_specific) ) )
+  write.csv(data.nextflow.strain_specific_completed_imputed, paste0("results/", clean_strain, "_imputed_completed.csv"), row.names = FALSE)
 
   # Run sPCA / sPLS-DA for this strain
   sPCA_strain_specific <- sPCA_sPLSDA_by_group(data.nextflow.strain_specific_imputed, obs_id_col = "network_filename", contrast_col = "tx", other_metadata = "strain",
@@ -523,16 +546,17 @@ low_strains <- data.nextflow.all_imputed.with_activity |>
   dplyr::pull(strain) |>
   unique()
 
-# Helper: returns character vector of features removed by NA filter for a data subset
+# Helper: returns the filter_na_summary() removal table for a data subset,
+# i.e. one row per removed feature with the cell count and the branch that fired.
 na_removed <- function(df) {
   make_na_summary(df, by_strain = TRUE) |>
-    filter_na_summary(na.filtering.thresholds) |>
-    dplyr::pull(feature)
+    filter_na_summary(perc_missing = na.max.pct.missing,
+                      min_n_not_na = na.min.observations)
 }
 
-# Compute removed features per group
+# Compute removal tables per group
 removed_per_group <- list(
-  All  = na_summary.all_strains$feature,   # already computed, reuse
+  All  = na_summary.all_strains,   # already computed, reuse
   High = na_removed(data.nextflow.raw |> dplyr::filter(strain %in% high_strains)),
   Low  = na_removed(data.nextflow.raw |> dplyr::filter(strain %in% low_strains))
 )
@@ -547,11 +571,30 @@ for (s in unique(data.nextflow.raw$strain)) {
 na_filter_report <- data.frame(phenotype = all_raw_feats, stringsAsFactors = FALSE)
 
 for (grp in names(removed_per_group)) {
-  na_filter_report[[grp]] <- as.integer(all_raw_feats %in% removed_per_group[[grp]])
+  na_filter_report[[grp]] <- as.integer(all_raw_feats %in% removed_per_group[[grp]]$feature)
 }
 
 write.csv(na_filter_report,
           "results/preprint_figures/sPLS-DA_plots/na_filter_report.csv",
+          row.names = FALSE)
+
+# Companion long-format report: WHY each feature was removed, and in how many
+# strain x tx cells. Written separately rather than folded into the matrix above,
+# which the cross-group section reads with `na_filter_report[[g]] == 0` and must
+# stay numeric.
+na_filter_reasons <- do.call(rbind, lapply(names(removed_per_group), function(grp) {
+  tbl <- removed_per_group[[grp]]
+  if (nrow(tbl) == 0) return(NULL)
+  data.frame(group     = grp,
+             phenotype = tbl$feature,
+             n_cells   = tbl$n,
+             reason    = tbl$reason,
+             stringsAsFactors = FALSE)
+})) |>
+  dplyr::arrange(group, dplyr::desc(n_cells), phenotype)
+
+write.csv(na_filter_reasons,
+          "results/preprint_figures/sPLS-DA_plots/na_filter_reasons.csv",
           row.names = FALSE)
 
 
@@ -593,6 +636,12 @@ list.files(
 #   - Exception 2 (test group contains the model's training mice) and disjoint
 #     pairs: train on the full model group, predict the test group with the
 #     model's own training mice excluded (fit_pair_model).
+#
+# Each off-diagonal cell also writes a projection figure showing the test group
+# placed in the model's 2-component sPLS-DA space, so every heatmap tile in the
+# section below has a matching panel:
+#   results/preprint_figures/sPLS-DA_plots/cross_model_projections/
+#     <MODEL>/<TEST>_projected_to_<MODEL>.pdf
 
 # Build a lookup of k-fold CV self-performance metrics, keyed by model name.
 # The compiled CSV is written at the section above, immediately before this section.
@@ -643,10 +692,24 @@ get_group_data <- function(group_name) {
 # come after metadata in the data frame so that first_pheno_col is correct.
 meta_cols <- c("mouse_id", "sex", "tx", "strain", "network_filename")
 
-# Core: fit an sPLS-DA on train_imputed, predict test_imputed in the training
-# z-score space, and return per-observation actual vs predicted tx labels.
-# Shared by every off-diagonal path (Exception 1, Exception 2, and disjoint).
-fit_and_predict <- function(train_imputed, test_imputed) {
+# -----------------------------------------------------------------------------
+# Model fitting / projection helpers
+#
+# Every off-diagonal path (Exception 1, Exception 2, and disjoint) fits an
+# sPLS-DA on train_imputed and predicts test_imputed in the training z-score
+# space. Alongside the actual vs predicted tx labels, these helpers return the
+# component coordinates needed to draw the cross-model projection figures.
+#
+# Coordinates come from the model's latent variates -- fit_model$variates$X for
+# training rows, predict()$variates for test rows -- NOT from X %*% loadings,
+# which is how sPCA_sPLSDA_by_group builds its own score tables. Only the
+# variate space is the space centroids.dist classifies in. Component 1 is
+# identical under both conventions; component 2 differs because mixOmics
+# deflates X between components.
+# -----------------------------------------------------------------------------
+
+# Fit the pair's sPLS-DA. Argument list matches every other model in this script.
+fit_group_model <- function(train_imputed) {
   first_pheno_col <- length(intersect(meta_cols, colnames(train_imputed))) + 1
 
   sPCA_fit <- sPCA_sPLSDA_by_group(
@@ -659,8 +722,52 @@ fit_and_predict <- function(train_imputed, test_imputed) {
     sPLSDA_color_var = "tx", sPLSDA_color_palette = withdrawal_colors,
     spca_color_var   = "tx", spca_color_palette   = withdrawal_colors
   )
-  fit_model <- sPCA_fit$model_sPLSDA
 
+  sPCA_fit$model_sPLSDA
+}
+
+# Attach mouse metadata to a comp1 / comp2 score matrix. `meta_df` supplies the
+# rows, in the same order the scores were computed in.
+score_df <- function(score_mat, meta_df) {
+  data.frame(
+    comp1    = as.numeric(score_mat[, 1]),
+    comp2    = as.numeric(score_mat[, 2]),
+    mouse_id = meta_df$mouse_id,
+    strain   = as.character(meta_df$strain),
+    tx       = as.character(meta_df$tx),
+    stringsAsFactors = FALSE
+  )
+}
+
+# The model group's own position in its latent space. sPCA_sPLSDA_by_group drops
+# columns but never rows, so variates rows align with train_imputed rows.
+train_score_df <- function(fit_model, train_imputed) {
+  score_df(fit_model$variates$X, train_imputed)
+}
+
+# Class centroids in the model's variate space -- the X marks the test group is
+# classified against. This reproduces mixOmics' own definition (centroids.dist
+# uses the class-wise column means of the training variates).
+centroid_df <- function(fit_model) {
+  train_var <- fit_model$variates$X
+  y         <- as.character(fit_model$Y)
+  lvls      <- levels(as.factor(y))
+
+  cent <- t(vapply(lvls,
+                   function(l) colMeans(train_var[y == l, 1:2, drop = FALSE]),
+                   numeric(2)))
+
+  data.frame(
+    tx    = lvls,
+    comp1 = as.numeric(cent[, 1]),
+    comp2 = as.numeric(cent[, 2]),
+    stringsAsFactors = FALSE
+  )
+}
+
+# Project test_imputed into fit_model's space and classify it. `train_imputed`
+# supplies the raw feature means / SDs defining that space.
+predict_into <- function(fit_model, train_imputed, test_imputed) {
   # Features that survived NA + zero-var filters (what the model was fit on)
   feats_in_model <- colnames(fit_model$X)
 
@@ -679,11 +786,55 @@ fit_and_predict <- function(train_imputed, test_imputed) {
   pred         <- predict(fit_model, newdata = test_scaled)
   pred_classes <- pred$class$centroids.dist[, 2]
 
-  data.frame(
-    actual    = as.character(test_imputed$tx),
-    predicted = as.character(pred_classes),
-    stringsAsFactors = FALSE
+  # The model was fit on already-z-scored features, so its stored means.X / sd.X
+  # are 0 / 1 and predict()'s internal rescaling of test_scaled is a no-op:
+  # pred$variates is directly comparable to fit_model$variates$X.
+  if (is.null(pred$variates)) {
+    stop("predict() returned no $variates; cannot place the test group in the ",
+         "model's component space.")
+  }
+
+  list(
+    preds = data.frame(
+      actual    = as.character(test_imputed$tx),
+      predicted = as.character(pred_classes),
+      stringsAsFactors = FALSE
+    ),
+    scores = score_df(pred$variates, test_imputed)
   )
+}
+
+# Fit on train_imputed, predict test_imputed, and return both the labels and the
+# three layers of the projection figure (model group, test group, centroids).
+fit_and_predict <- function(train_imputed, test_imputed) {
+  fit_model <- fit_group_model(train_imputed)
+  projected <- predict_into(fit_model, train_imputed, test_imputed)
+
+  list(
+    preds        = projected$preds,
+    model_scores = train_score_df(fit_model, train_imputed),
+    test_scores  = projected$scores,
+    centroids    = centroid_df(fit_model)
+  )
+}
+
+# PLS component signs are arbitrary, so two fits of nearly the same data can
+# differ by a reflection. Compare each fold's loading vector to the reference
+# fit's over their shared features and return +1 / -1 per component. A dot
+# product, not a correlation: sparse loadings are not mean-centred.
+align_signs <- function(fold_loadings, ref_loadings, ncomp = 2L) {
+  common <- intersect(rownames(fold_loadings), rownames(ref_loadings))
+
+  vapply(seq_len(ncomp), function(h) {
+    if (sum(fold_loadings[common, h] * ref_loadings[common, h]) < 0) -1 else 1
+  }, numeric(1))
+}
+
+# Multiply a comp1 / comp2 data frame by a per-component sign vector.
+apply_signs <- function(df, flip) {
+  df$comp1 <- df$comp1 * flip[1]
+  df$comp2 <- df$comp2 * flip[2]
+  df
 }
 
 # Compute the cell's accuracy / sensitivity / specificity / F1 from pooled
@@ -731,6 +882,10 @@ is_exception1 <- function(model_name, test_name) {
 # the test group with the model's own training mice removed. The removal is a
 # no-op for genuinely disjoint groups and drops the overlap for Exception-2
 # cells (e.g. High model x All test set -> tested only on Low mice).
+#
+# Note for the projection figures: because of that removal, an Exception-2 cell
+# plots fewer test mice than the test group's name implies (High model x All
+# test shows only the Low mice).
 fit_pair_model <- function(model_name, test_name) {
   feat_set <- intersect(na_pass_per_group[[model_name]],
                         na_pass_per_group[[test_name]])
@@ -752,6 +907,12 @@ fit_pair_model <- function(model_name, test_name) {
 # is classified by a model retrained on the rest of the aggregate (all non-test
 # mice are always retained, keeping the model representative of the aggregate).
 # Predictions are pooled across folds, then scored like any off-diagonal cell.
+#
+# For the projection figure the k folds pose a problem: each fold has its own
+# component space. Every test mouse is therefore plotted at the score from the
+# fold model that actually classified it, sign-aligned to a reference fit on the
+# full model group (see align_signs). The reference fit also supplies the
+# background layer and never classifies anything, so it adds no leakage.
 fit_pair_model_kfold <- function(model_name, test_name, k_folds = 10L, seed = 42L) {
   feat_set <- intersect(na_pass_per_group[[model_name]],
                         na_pass_per_group[[test_name]])
@@ -766,11 +927,21 @@ fit_pair_model_kfold <- function(model_name, test_name, k_folds = 10L, seed = 42
     dplyr::select(dplyr::any_of(meta_cols), dplyr::all_of(feat_set)) |>
     median_imputation_by_strain_and_tx()
 
+  # Reference fit: sets the sign convention every fold is aligned to, and its
+  # training scores are the figure's background. The test group's own mice are
+  # dropped from that background so no mouse is drawn twice (once as a faint
+  # model-group triangle, once as a test-group circle).
+  ref_model  <- fit_group_model(model_imputed)
+  ref_scores <- train_score_df(ref_model, model_imputed) |>
+    dplyr::filter(!mouse_id %in% unique(test_imputed$mouse_id))
+
   # Subject-grouped folds over the held-out test mice (keyed by mouse_id), so a
   # mouse's baseline and withdrawal rows always fall in the same fold.
   fold_ids <- assign_folds_by_group(test_imputed$mouse_id, k_folds = k_folds, seed = seed)
 
-  pooled <- NULL
+  pooled           <- NULL
+  pooled_test      <- NULL
+  pooled_centroids <- NULL
   for (f in sort(unique(fold_ids))) {
     hold_mice <- unique(test_imputed$mouse_id[fold_ids == f])
 
@@ -779,12 +950,38 @@ fit_pair_model_kfold <- function(model_name, test_name, k_folds = 10L, seed = 42
     test_fold <- test_imputed |>
       dplyr::filter(mouse_id %in% hold_mice)
 
-    fold_pred <- fit_and_predict(train_fold, test_fold)
-    pooled <- if (is.null(pooled)) fold_pred else rbind(pooled, fold_pred)
+    fold_model <- fit_group_model(train_fold)
+    fold_pred  <- predict_into(fold_model, train_fold, test_fold)
+
+    flip <- align_signs(fold_model$loadings$X, ref_model$loadings$X)
+
+    pooled           <- rbind(pooled, fold_pred$preds)
+    pooled_test      <- rbind(pooled_test, apply_signs(fold_pred$scores, flip))
+    pooled_centroids <- rbind(pooled_centroids,
+                              apply_signs(centroid_df(fold_model), flip))
   }
 
-  pooled
+  # Each fold classifies against its own centroids; the figure shows their mean.
+  centroids <- pooled_centroids |>
+    dplyr::group_by(tx) |>
+    dplyr::summarise(comp1 = mean(comp1), comp2 = mean(comp2), .groups = "drop") |>
+    as.data.frame()
+
+  list(
+    preds        = pooled,
+    model_scores = ref_scores,
+    test_scores  = pooled_test,
+    centroids    = centroids
+  )
 }
+
+
+# Directory-safe group name ("129S1/SvImJ" -> "129S1SvImJ"); matches clean_strain
+# used by the strain-specific figure section above.
+clean_group <- function(group_name) gsub("/", "", group_name)
+
+# Root for the cross-model projection figures, one subdirectory per model group.
+projection_dir <- "results/preprint_figures/sPLS-DA_plots/cross_model_projections"
 
 
 cross_group_model_performance <- NULL
@@ -805,16 +1002,35 @@ for (model_name in all_groups) {
         specificity = self_row$specificity,
         f1          = self_row$f_beta
       )
-    } else if (is_exception1(model_name, test_name)) {
-      # Exception 1: model group contains the test group. Withhold the test mice
-      # via k-fold so the model never trains on the mice it is scored on.
-      preds     <- fit_pair_model_kfold(model_name, test_name)
-      model.acc <- cell_metrics(model_name, test_name, preds$actual, preds$predicted)
+
+      # No projection figure: the diagonal's sPLS-DA scatter already exists
+      # under sPLS-DA_plots/ (all_mice, high/low_activity, strain_specific/).
     } else {
-      # Off-diagonal (Exception 2 + disjoint): train on the full model group,
-      # predict the test group with the model's own training mice excluded.
-      preds     <- fit_pair_model(model_name, test_name)
-      model.acc <- cell_metrics(model_name, test_name, preds$actual, preds$predicted)
+      if (is_exception1(model_name, test_name)) {
+        # Exception 1: model group contains the test group. Withhold the test
+        # mice via k-fold so the model never trains on the mice it is scored on.
+        res <- fit_pair_model_kfold(model_name, test_name)
+      } else {
+        # Off-diagonal (Exception 2 + disjoint): train on the full model group,
+        # predict the test group with the model's own training mice excluded.
+        res <- fit_pair_model(model_name, test_name)
+      }
+
+      model.acc <- cell_metrics(model_name, test_name,
+                                res$preds$actual, res$preds$predicted)
+
+      # Projection figure for this cell: the test group (solid circles) placed in
+      # the model's 2-component space, the model's own mice behind it (translucent
+      # triangles), and X marks on the centroids that assigned the labels above.
+      out_dir <- file.path(projection_dir, clean_group(model_name))
+      dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+
+      print_fixed_panel_size(
+        plot_cross_model_projection(res$model_scores, res$test_scores, res$centroids),
+        file.path(out_dir, paste0(clean_group(test_name), "_projected_to_",
+                                  clean_group(model_name), ".pdf")),
+        sPLSDA.width, sPLSDA.height
+      )
     }
 
     model.loop <- if (is.null(model.loop)) model.acc else rbind(model.loop, model.acc)

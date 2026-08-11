@@ -22,8 +22,23 @@ setwd("C:/Users/beierj/OneDrive - The Jackson Laboratory/Desktop/OW_preprint_ana
 
 source("src/utils.R")
 
-# NA-filtering thresholds: c(max % missing per strain, min non-NA observations per strain).
-na.filtering.thresholds <- c(50, 3)
+# NA-filtering QC thresholds. Retune the filter by editing these two values here;
+# every call site reads them by name.
+# Note these are LOOSER than the 25 / 3 used in OW_imputation_sPCA_LDA.R: the
+# dose-response designs split the same mice across 3-4 dose levels, leaving smaller
+# cells, so a 25% bar would strip most of the feature universe.
+#
+# filter_na_summary() walks a cascade over every strain x tx cell:
+#   1. more than 50% of the cell missing         -> discard the feature
+#   2. else, something missing but < 3 measured  -> discard the feature
+#   3. else                                      -> keep it, impute the NAs
+#
+# One cell hitting branch 1 or 2 removes the feature from that analysis group. Both
+# thresholds are inclusive, and branch 2 fires only when something is actually
+# missing -- the floor protects the imputation median, so a cell with nothing to
+# impute is never penalised for being small.
+na.max.pct.missing  <- 50   # branch 1 bar -> filter_na_summary(perc_missing = )
+na.min.observations <- 3    # branch 2 bar -> filter_na_summary(min_n_not_na = )
 
 
 # =============================================================================
@@ -53,7 +68,8 @@ data.nextflow.3dose_4strains <- data.nextflow.raw %>%
 
 # Flag features that exceed missing-data thresholds in any strain, then drop them.
 na_summary.all_strains <- make_na_summary(data.nextflow.3dose_4strains, by_strain = TRUE) %>%
-  filter_na_summary(na.filtering.thresholds)
+  filter_na_summary(perc_missing = na.max.pct.missing,
+                    min_n_not_na = na.min.observations)
 
 data.nextflow.all <- data.nextflow.3dose_4strains %>%
   dplyr::select(-c(na_summary.all_strains$feature))
@@ -618,7 +634,8 @@ or_all_strains_path <- paste0(or_base_path, "all_strains/")
 
 na_summary.or_all <- data.nextflow.3dose_4strains %>%
   make_na_summary(by_strain = TRUE) %>%
-  filter_na_summary(na.filtering.thresholds)
+  filter_na_summary(perc_missing = na.max.pct.missing,
+                    min_n_not_na = na.min.observations)
 
 data.or_all <- data.nextflow.3dose_4strains %>%
   dplyr::select(-c(na_summary.or_all$feature))
@@ -657,7 +674,8 @@ for (i in seq_len(nrow(strains))) {
   na_summary.or_strain <- data.nextflow.3dose_4strains %>%
     filter(strain == strain_name) %>%
     make_na_summary() %>%
-    filter_na_summary(na.filtering.thresholds)
+    filter_na_summary(perc_missing = na.max.pct.missing,
+                      min_n_not_na = na.min.observations)
 
   data.or_strain <- data.nextflow.3dose_4strains %>%
     filter(strain == strain_name) %>%
@@ -725,7 +743,8 @@ na_pass_or <- function(strain_name) {
   removed <- data.nextflow.3dose_4strains %>%
     filter(strain == strain_name) %>%
     make_na_summary() %>%
-    filter_na_summary(na.filtering.thresholds)
+    filter_na_summary(perc_missing = na.max.pct.missing,
+                      min_n_not_na = na.min.observations)
 
   all_feats <- colnames(data.nextflow.3dose_4strains)[first_pheno_col_or:ncol(data.nextflow.3dose_4strains)]
   setdiff(all_feats, removed$feature)

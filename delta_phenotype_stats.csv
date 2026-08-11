@@ -1,0 +1,7 @@
+Phenotype,Shapiro.Wilk.p.val,Test,Chi.Squared,df,Effect.of.Strain
+bin_sum_30_jumping_bout_behavior,9.71847620064902e-18,Kruskal-Wallis rank sum test,91.89120506565213,8,1.9200432456185968e-16
+bin_sum_30_freezing_time_secs,0.0040462041541434205,Kruskal-Wallis rank sum test,75.82635285961939,8,3.3692230855044337e-13
+bin_sum_30_locomotion_distance_cm_threshold,2.9229365391318857e-6,Kruskal-Wallis rank sum test,91.87816684946405,8,1.9317968476097803e-16
+bin_sum_30_sap_bout_behavior,6.473537035858764e-8,Kruskal-Wallis rank sum test,90.88878257293246,8,3.0691099507001107e-16
+bin_sum_30_rearing_supported_bout_behavior,8.761202972333019e-7,Kruskal-Wallis rank sum test,65.62926339409074,8,3.6233445031227644e-11
+bin_sum_30_wall_facing_time_secs,2.2450919360565467e-5,Kruskal-Wallis rank sum test,99.29078778609772,8,5.96022049851953e-18

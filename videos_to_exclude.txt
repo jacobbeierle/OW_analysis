@@ -1,5 +1,10 @@
 /OW_V3/Videos/048020_B6J_F_49318_trimmed.avi
 /OW_WS3/Videos/055456__F_56823_trimmed.avi
 /OW_WS3/Videos/055704__F_57071_trimmed.avi
-/Videos/Baseline/055254__M_56621_trimmed.avi
+/Videos/Withdrawal/055254__M_56621_trimmed.avi
 /Videos/Withdrawal/056585__F_58076_trimmed.avi
+/Videos/Withdrawal/055249__M_56616_trimmed.avi
+/Videos/Withdrawal/055261_DBA2J_M_56628_trimmed.avi
+/OW_V5/Videos/048900__F_50248_trimmed.avi
+/Percipitated_Withdrawal_Pilot/Vidoes/041325_B6J_F_42442_trimmed.avi
+/Videos/Withdrawal/055255__M_56622_trimmed.avi

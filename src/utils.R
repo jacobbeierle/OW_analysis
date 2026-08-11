@@ -6,7 +6,7 @@
 #
 # Scripts that source this file and the sections they rely on:
 #   OW_strain_delta_figs.R    — §1 palettes, §2 themes, §3 plot export,
-#                               §5 feature selection
+#                               §5 feature selection, §10 LaTeX export
 #   OW_imputation_sPCA_LDA.R  — §1 palettes, §2 themes, §3 plot export,
 #                               §4 imputation, §6 dimensionality reduction,
 #                               §7 cross-validation
@@ -14,6 +14,7 @@
 #                               §4 imputation, §6 dimensionality reduction,
 #                               §7 cross-validation, §8 statistical utilities,
 #                               §9 visualization utilities
+#   create_summary_table.R    — §10 LaTeX export
 #
 # Sections:
 #   1. Color Palettes & Shapes
@@ -25,6 +26,7 @@
 #   7. Cross-Validation
 #   8. Statistical Utilities
 #   9. Visualization Utilities
+#  10. LaTeX Table Export
 # =============================================================================
 
 
@@ -361,34 +363,80 @@ make_na_summary <- function(df, by_strain = FALSE){
 
 #' Filter and Rank Variables with High Missingness
 #'
-#' Flags features that are too sparse for reliable median imputation. A feature
-#' is flagged if it exceeds the missing-data percentage threshold \strong{and}
-#' falls below the minimum-observation count in any strain/treatment group.
-#' Commonly called with a two-element threshold vector
-#' \code{na.filtering.thresholds} whose first element is \code{perc_missing}
-#' and second is \code{min_n_not_na}.
+#' Decides which features are observed robustly enough for median imputation to
+#' carry meaning. The returned tibble is a \strong{removal list} — the caller
+#' drops these features with \code{dplyr::select(-c(...$feature))}.
+#'
+#' The decision is a cascade, evaluated for every feature in every
+#' strain/treatment group produced by \code{\link{make_na_summary}}:
+#' \enumerate{
+#'   \item \code{pct_na > perc_missing} — more than the tolerated share of the
+#'     group is missing. Discard the feature
+#'     (\code{reason = "exceeds_pct_missing"}).
+#'   \item Otherwise \code{n_na > 0 & n_not_na < min_n_not_na} — something is
+#'     missing, but too few observations remain to impute it from. Discard the
+#'     feature (\code{reason = "too_few_observations"}).
+#'   \item Otherwise keep the feature and impute its missing values.
+#' }
+#'
+#' A feature is removed from the analysis group if \emph{any single} group hits
+#' branch 1 or 2. Branch order is load-bearing: a group over the percentage bar
+#' is labelled \code{"exceeds_pct_missing"} even when it also holds fewer than
+#' \code{min_n_not_na} observations.
+#'
+#' Two properties of the cascade are deliberate:
+#' \itemize{
+#'   \item \strong{Both thresholds are inclusive.} Exactly \code{perc_missing}
+#'     percent missing, or exactly \code{min_n_not_na} observations, is
+#'     acceptable and is kept.
+#'   \item \strong{Branch 2 is gated on \code{n_na > 0}.} The observation floor
+#'     exists to keep the imputation median trustworthy, so it applies only where
+#'     a median will actually be computed. A group of 2 fully-measured mice has
+#'     nothing to impute and is kept; the same group missing one value is
+#'     discarded. The gate reads \code{n_na} rather than \code{pct_na} because
+#'     \code{\link{make_na_summary}} rounds \code{pct_na} to one decimal place.
+#' }
+#'
+#' Both thresholds are defined once at the top of each analysis script as
+#' \code{na.max.pct.missing} and \code{na.min.observations}, and passed here by
+#' name. Pass them as scalars: handing a two-element vector to
+#' \code{perc_missing} silently recycles it across the summary rows, testing
+#' alternate rows against alternate thresholds.
 #'
 #' @param df A tibble produced by \code{\link{make_na_summary}}.
-#' @param perc_missing Numeric. Features with \code{pct_na >= perc_missing} in
-#'   any group are candidates for removal. Default 50 (i.e., >50% missing).
-#' @param min_n_not_na Integer. Features with \code{n_not_na <= min_n_not_na}
-#'   in any group are also candidates for removal. Default 3.
+#' @param perc_missing Numeric. Maximum tolerated percentage of missing values in
+#'   a group; groups strictly above this are discarded. Default 50.
+#' @param min_n_not_na Integer. Minimum number of non-missing observations a
+#'   group must retain once anything is missing; groups strictly below this are
+#'   discarded. Default 3.
 #'
-#' @return A tibble with columns \code{feature} and \code{n} (number of
-#'   groups that triggered the filter), sorted descending by \code{n}.
+#' @return A tibble of the features to remove, sorted descending by \code{n},
+#'   with columns \code{feature}, \code{n} (how many groups triggered removal),
+#'   and \code{reason} (the branch that fired, or the distinct branches joined by
+#'   \code{"+"} when a feature fails different bars in different groups).
 #'
 #' @seealso \code{\link{make_na_summary}}
-#' @importFrom dplyr filter group_by summarize arrange desc n
+#' @importFrom dplyr mutate case_when filter group_by summarize arrange desc n
 #' @export
 filter_na_summary <- function(df, perc_missing = 50, min_n_not_na = 3){
   df |>
-    dplyr::filter(
-      pct_na >= perc_missing,
-      n_not_na <= min_n_not_na
+    dplyr::mutate(
+      reason = dplyr::case_when(
+        # 1. Too much of this group is missing for a median to mean anything.
+        pct_na > perc_missing               ~ "exceeds_pct_missing",
+        # 2. Something is missing, but too little remains to impute it from.
+        #    Gated on n_na so a fully-measured group is never penalised for size.
+        n_na > 0 & n_not_na < min_n_not_na  ~ "too_few_observations",
+        # 3. Otherwise the feature is kept and its missing values are imputed.
+        TRUE                                ~ NA_character_
+      )
     ) |>
+    dplyr::filter(!is.na(reason)) |>
     dplyr::group_by(feature) |>
     dplyr::summarize(
-      n = dplyr::n()
+      n      = dplyr::n(),
+      reason = paste(sort(unique(reason)), collapse = "+"),
+      .groups = "drop"
     ) |>
     dplyr::arrange(dplyr::desc(n))
 }
@@ -929,6 +977,88 @@ sPCA_sPLSDA_by_group <- function(df,
   )
 
   return(output_list)
+}
+
+
+#' Scatter Plot of a Test Group Projected into Another Model's sPLS-DA Space
+#'
+#' Renders the 2-component sPLS-DA latent space of one model group and overlays
+#' a second (test) group projected into it, together with the class centroids
+#' used by \code{centroids.dist} to assign labels. Styled to match the scatter
+#' plots produced by \code{\link{sPCA_sPLSDA_by_group}}.
+#'
+#' Layer order and encoding:
+#' \itemize{
+#'   \item model group — translucent triangles, drawn behind
+#'   \item test group  — solid circles, drawn in front
+#'   \item centroids   — X marks (\code{shape = 4})
+#' }
+#' All three layers are colored by the same variable and palette.
+#'
+#' Note on coordinates: the component scores passed in must come from the
+#' model's latent variates (\code{model$variates$X} for the training group,
+#' \code{predict(model, newdata)$variates} for the test group), not from
+#' \code{X \%*\% loadings}. Only the variate space is the space the centroids
+#' live in. This differs from \code{sPCA_sPLSDA_by_group}'s own score tables on
+#' component 2 (see that function's \code{df_splsda_scores}); component 1 is
+#' identical either way.
+#'
+#' @param model_scores Data frame of the model (training) group's scores with
+#'   columns \code{comp1}, \code{comp2}, and \code{color_var}.
+#' @param test_scores Data frame of the projected test group's scores, same
+#'   columns as \code{model_scores}.
+#' @param centroids Data frame of class centroids, same columns.
+#' @param color_var Character. Column mapped to color. Default \code{"tx"}.
+#' @param color_palette Named character vector of colors. Default
+#'   \code{withdrawal_colors}.
+#' @param model_alpha Numeric. Opacity of the model-group layer. Default 0.25.
+#' @param point_size Numeric. Size of observation points. Default 2.
+#' @param centroid_size Numeric. Size of the centroid X marks. Default 4.
+#' @param centroid_stroke Numeric. Line weight of the centroid X marks.
+#'   Default 1.4.
+#' @param include_legend Logical. If FALSE (default) the legend is suppressed,
+#'   matching the other sPLS-DA figures.
+#'
+#' @return A ggplot object.
+#'
+#' @importFrom ggplot2 ggplot geom_point aes scale_color_manual labs theme
+#'
+#' @export
+plot_cross_model_projection <- function(model_scores, test_scores, centroids,
+                                        color_var       = "tx",
+                                        color_palette   = withdrawal_colors,
+                                        model_alpha     = 0.25,
+                                        point_size      = 2,
+                                        centroid_size   = 4,
+                                        centroid_stroke = 1.4,
+                                        include_legend  = FALSE) {
+
+  p <- ggplot2::ggplot() +
+    # Model group behind, translucent triangles
+    ggplot2::geom_point(data = model_scores,
+                        ggplot2::aes(x = comp1, y = comp2,
+                                     colour = .data[[color_var]]),
+                        shape = 17, alpha = model_alpha, size = point_size) +
+    # Test group in front, solid circles (shape 19 = geom_point's default,
+    # so these points match the existing sPLS-DA scatters exactly)
+    ggplot2::geom_point(data = test_scores,
+                        ggplot2::aes(x = comp1, y = comp2,
+                                     colour = .data[[color_var]]),
+                        shape = 19, size = point_size) +
+    # Class centroids used to classify the test group
+    ggplot2::geom_point(data = centroids,
+                        ggplot2::aes(x = comp1, y = comp2,
+                                     colour = .data[[color_var]]),
+                        shape = 4, size = centroid_size, stroke = centroid_stroke) +
+    ggplot2::scale_color_manual(values = color_palette) +
+    ggplot2::labs(x = "Comp 1", y = "Comp 2") +
+    theme_sPLSDA()
+
+  if (!include_legend) {
+    p <- p + ggplot2::theme(legend.position = "none")
+  }
+
+  p
 }
 
 
@@ -1592,4 +1722,213 @@ plot_or_latent_diagram <- function(res, n_pts = 400L, x_pad = 1.5) {
       axis.title      = ggplot2::element_text(size = 12, face = "bold"),
       axis.text       = ggplot2::element_text(color = "black")
     )
+}
+
+
+# =============================================================================
+# 10. LaTeX Table Export
+#     Used by: create_summary_table.R, OW_strain_delta_figs.R
+#
+# Turns a finished summary/statistics data frame into a booktabs table written
+# to a .txt file, ready to paste into the manuscript. The generated preamble
+# requires \usepackage{booktabs} and \usepackage[table]{xcolor}; passing
+# resizebox = TRUE additionally requires \usepackage{graphicx}.
+# =============================================================================
+
+#' Escape LaTeX Special Characters
+#'
+#' Escapes the characters LaTeX treats as markup so data values can be dropped
+#' into a table cell verbatim. Needed mainly for feature names such as
+#' \code{bin_sum_30_freezing_time_secs}, where every underscore would otherwise
+#' start a subscript and abort the build.
+#'
+#' @param x Character vector.
+#'
+#' @return Character vector of the same length, safe to emit inside a cell.
+#'
+#' @export
+escape_latex <- function(x) {
+  # Park backslashes on a placeholder first, otherwise the braces that
+  # \textbackslash{} introduces get escaped again by the next substitution.
+  x <- gsub("\\", "@BACKSLASH@", x, fixed = TRUE)
+  x <- gsub("([&%$#_{}])", "\\\\\\1", x)
+  x <- gsub("~", "\\textasciitilde{}", x, fixed = TRUE)
+  x <- gsub("^", "\\textasciicircum{}", x, fixed = TRUE)
+  gsub("@BACKSLASH@", "\\textbackslash{}", x, fixed = TRUE)
+}
+
+#' Format p-values in Compact Scientific Notation
+#'
+#' Fixed mantissa precision with an unpadded exponent — \code{3.4e-13} rather
+#' than R's default \code{3.4e-13} / \code{4.1e-03} inconsistency. Exponents of
+#' zero collapse to the mantissa alone.
+#'
+#' @param x Numeric vector.
+#' @param digits Integer. Digits after the decimal point in the mantissa.
+#'   Default 1.
+#'
+#' @return Character vector; \code{NA} in, \code{NA} out.
+#'
+#' @export
+latex_sci <- function(x, digits = 1) {
+  res <- rep(NA_character_, length(x))
+  ok  <- !is.na(x)
+  if (any(ok)) {
+    out  <- sprintf(paste0("%.", digits, "e"), x[ok])
+    mant <- sub("e[+-][0-9]+$", "", out)
+    expo <- as.integer(sub("^.*e", "", out))
+    res[ok] <- ifelse(expo == 0, mant, paste0(mant, "e", expo))
+  }
+  res
+}
+
+#' Format Numbers at Fixed Decimal Precision
+#'
+#' Rounds to \code{digits} decimals and, by default, drops trailing zeros in
+#' the decimal part: 91.0 prints as "91", 0.70 as "0.7", 75.83 as "75.8".
+#' Only zeros after a decimal point are removed, so integer-valued columns
+#' formatted with \code{digits = 0} are left alone (10 stays "10", not "1").
+#'
+#' @param x Numeric vector.
+#' @param digits Integer. Decimal places to keep. Default 1.
+#' @param trim_zeros Logical. Drop trailing zeros after the decimal point.
+#'   Set FALSE to keep every column at the same decimal width. Default TRUE.
+#'
+#' @return Character vector; \code{NA} in, \code{NA} out.
+#'
+#' @export
+latex_round <- function(x, digits = 1, trim_zeros = TRUE) {
+  res <- rep(NA_character_, length(x))
+  ok  <- !is.na(x)
+  if (any(ok)) {
+    out <- formatC(round(x[ok], digits), format = "f", digits = digits)
+    if (trim_zeros) {
+      out <- sub("(\\.[0-9]*?)0+$", "\\1", out)  # 0.70 -> 0.7, 91.0 -> "91."
+      out <- sub("\\.$", "", out)                # 91. -> 91
+    }
+    res[ok] <- out
+  }
+  res
+}
+
+#' Render a Data Frame as a Standalone LaTeX Table
+#'
+#' Column count, order and content are taken from \code{df}, so the same call
+#' handles the sex-collapsed and sex-split sample-size tables as well as the
+#' phenotype statistics table. To drop columns, \code{dplyr::select()} them out
+#' before calling.
+#'
+#' @param df Data frame to render.
+#' @param caption,label Strings inserted into \code{\\caption{}} and
+#'   \code{\\label{}} verbatim (so LaTeX markup is allowed).
+#' @param header_labels Named character vector mapping column name to header
+#'   text. Values are treated as literal LaTeX, which is how a header such as
+#'   \code{"$\\chi^2$"} survives unescaped. Columns absent from the map fall
+#'   back to their name with underscores turned into spaces.
+#' @param col_format Named list mapping column name to a function applied to
+#'   that column. Output is inserted verbatim — pre-escape it if the values can
+#'   contain LaTeX specials. Unformatted numeric columns print as integers;
+#'   unformatted text columns are escaped.
+#' @param row_labels Named character vector mapping first-column values to
+#'   replacement labels (literal LaTeX). Matching rows are treated as a
+#'   trailing summary block and gain a second \code{\\midrule} above them.
+#' @param resizebox Logical. Wrap the tabular in
+#'   \code{\\resizebox{\\textwidth}{!}{...}} so wide tables shrink to the text
+#'   block. Default FALSE.
+#' @param align Column specification string, e.g. \code{"lcccc"}. Default NULL
+#'   centres every column.
+#' @param na_text String substituted for \code{NA} cells. Default "NA".
+#'
+#' @return Character vector of LaTeX lines.
+#'
+#' @export
+df_to_latex <- function(df,
+                        caption,
+                        label,
+                        header_labels = NULL,
+                        col_format    = NULL,
+                        row_labels    = NULL,
+                        resizebox     = FALSE,
+                        align         = NULL,
+                        na_text       = "NA") {
+  df  <- as.data.frame(df)
+  nms <- names(df)
+
+  header <- if (is.null(header_labels)) {
+    rep(NA_character_, length(nms))
+  } else {
+    unname(header_labels[nms])
+  }
+  unmapped <- is.na(header)
+  header[unmapped] <- escape_latex(gsub("_", " ", nms[unmapped]))
+
+  cells <- lapply(nms, function(nm) {
+    col <- df[[nm]]
+    out <- if (!is.null(col_format[[nm]])) {
+      as.character(col_format[[nm]](col))
+    } else if (is.numeric(col)) {
+      formatC(col, format = "d")
+    } else {
+      escape_latex(as.character(col))
+    }
+    out[is.na(out) | is.na(col)] <- na_text
+    out
+  })
+  mat <- do.call(cbind, cells)
+
+  extra_rule <- NA_integer_
+  if (!is.null(row_labels)) {
+    keys <- as.character(df[[1]])
+    hit  <- keys %in% names(row_labels)
+    mat[hit, 1] <- unname(row_labels[keys[hit]])
+    if (any(hit)) extra_rule <- min(which(hit))
+  }
+
+  body <- paste(apply(mat, 1, paste, collapse = " & "), "\\\\")
+  if (!is.na(extra_rule) && extra_rule > 1L) {
+    body <- append(body, "\\midrule", after = extra_rule - 1L)
+  }
+
+  tabular <- c(
+    paste0("\\begin{tabular}{",
+           if (is.null(align)) strrep("c", ncol(df)) else align, "}"),
+    "\\toprule",
+    paste(paste(header, collapse = " & "), "\\\\"),
+    "\\midrule",
+    body,
+    "\\bottomrule",
+    if (resizebox) "\\end{tabular}%" else "\\end{tabular}"
+  )
+  if (resizebox) {
+    tabular <- c("\\resizebox{\\textwidth}{!}{%", tabular, "}")
+  }
+
+  c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\rowcolors{2}{gray!15}{white}",
+    tabular,
+    paste0("\\caption{", caption, "}"),
+    paste0("\\label{", label, "}"),
+    "\\end{table}"
+  )
+}
+
+#' Write a LaTeX Table to a Text File
+#'
+#' Thin wrapper around \code{df_to_latex()} that creates the output directory
+#' if needed and writes the lines to \code{file}.
+#'
+#' @param df Data frame to render.
+#' @param file Output path (a .txt to paste from).
+#' @param ... Passed through to \code{df_to_latex()}.
+#'
+#' @return The LaTeX lines, invisibly.
+#'
+#' @export
+write_latex_table <- function(df, file, ...) {
+  lines <- df_to_latex(df, ...)
+  dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+  writeLines(lines, file)
+  invisible(lines)
 }
