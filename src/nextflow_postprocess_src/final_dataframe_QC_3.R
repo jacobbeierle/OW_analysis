@@ -32,8 +32,16 @@ project_name <- "OW"
 #These strings will be used to filter out cols that contain them, so be specific in your choice of wording
 
 features.removed.manually <- c("Side_seizure", "Tail_jerk", "Wild_jumping",
-                               "Escape", "scratch", "unsupported", "_distance_cm_seg", 
-                                "distance_cm$", "bin_avg_(\\S+)_distance_cm", "freeze")
+                               "Escape", "scratch", "unsupported", "_distance_cm_seg",
+                                "distance_cm$", "bin_avg_(\\S+)_distance_cm", "freeze",
+                               #Drop the redundant 10/20/25/120 min JABS time bins, keeping 5/15/30/60/150.
+                               #Anchored on "bin_<agg>_<N>." so gait features binned by SPEED
+                               #(e.g. "Step Length.20_150m") and the bare fecal boli minute
+                               #columns ("20", "120") are left alone.
+                               "^bin_(avg|sum|first|last)_(10|20|25|120)\\.",
+                               #Distance traveled during grooming and freezing bouts
+                               "grooming_distance_cm",
+                               "Freez\\w*_distance_cm")
 
 #Set z-score threshold for outlier screening
 zscore.threshold <- 6
@@ -192,7 +200,7 @@ lengthen_and_merge <- function(z_score_df, value_df, id_col = 1){
   
   #Remove duplicated data before merging
   value_df.long <- value_df.long |>
-    select(interaction, value)
+    dplyr::select(interaction, value)
   
   #Merge by interaction of phenotype and unique identifier for video
   data.outlier.plot <- merge(z_score_df.long, value_df.long, by = "interaction")
@@ -266,7 +274,7 @@ parse_outliers_from_all <- function(df, data_type_str, threshold){
     filter(
       abs(z_score) >= threshold
     ) |> 
-    select(!c(z_score, value)) |> 
+    dplyr::select(!c(z_score, value)) |> 
     group_by(!!sym(colnames(df)[1])) |> 
     summarise(
       !!sym(count_name) := n(),
@@ -321,7 +329,7 @@ if(!dir.exists(qc.figs.dir)){
 #Manually remove the features you defined at the top of this script
 if(length(features.removed.manually)){
   data.nextflow <- data.nextflow |> 
-    select(!matches(features.removed.manually))
+    dplyr::select(!matches(features.removed.manually))
 }
 
 
@@ -364,8 +372,7 @@ if(nrow(features.removed.all)){
 
 
 data.nextflow <- data.nextflow |> 
-  select(-c(MouseID.y, ExptNumber)) |> 
-  rename(MouseID = MouseID.x) |> 
+  dplyr::select(-c(ExptNumber)) |> 
   filter(FileName != "048020_B6J_F_49318",
          FileName != "055456__F_56823",
          FileName != "055704__F_57071")
@@ -432,8 +439,8 @@ JABS.cols <- list.files(
 pdf(file.path(qc.figs.dir, "JABS_features_over_timepoints.pdf") , 15,15)
 
 p1 <- data.nextflow|> 
-  select(contains(c("time", "network")) & !contains(c("traveled", "in_corner", "periphery", "locomotion"))) |> 
-  select(starts_with("bin_sum_") | contains("network")) |> 
+  dplyr::select(contains(c("time", "network")) & !contains(c("traveled", "in_corner", "periphery", "locomotion"))) |> 
+  dplyr::select(starts_with("bin_sum_") | contains("network")) |> 
   pivot_longer(
     cols = starts_with("bin_sum_"),
     names_to = "bin_size",
@@ -460,8 +467,8 @@ print(p1)
 
 #By bout
 p1 <- data.nextflow|> 
-  select(contains(c("bout", "network")) & !contains(c("traveled", "in_corner", "periphery", "locomotion"))) |> 
-  select(starts_with("bin_sum_") | contains("network")) |> 
+  dplyr::select(contains(c("bout", "network")) & !contains(c("traveled", "in_corner", "periphery", "locomotion"))) |> 
+  dplyr::select(starts_with("bin_sum_") | contains("network")) |> 
   pivot_longer(
     cols = starts_with("bin_sum_"),
     names_to = "bin_size",
@@ -489,9 +496,9 @@ print(p1)
 
 #JABS Distance measures
 p1 <- data.nextflow|> 
-  select(contains(c("network", "locomotion")))|> 
-  select(contains("network") | (starts_with("bin_sum_")))|> 
-  select(contains("network") | (ends_with("threshold")))|> 
+  dplyr::select(contains(c("network", "locomotion")))|> 
+  dplyr::select(contains("network") | (starts_with("bin_sum_")))|> 
+  dplyr::select(contains("network") | (ends_with("threshold")))|> 
   pivot_longer(
     cols = starts_with("bin_sum_"),
     names_to = "bin_size",
@@ -616,7 +623,7 @@ if(nrow(all.outliers >0)){
     ) |> 
     arrange(desc(abs(max_z))) |> 
     slice_max(max_z, n = how.many.highest.zscore.outlier.plots) |>   
-    select(phenotype)
+    dplyr::select(phenotype)
   
   
   pdf(file.path(zscore.boxplot.dir, "highest_z_boxplot_outlier_figs.pdf"), 20, 20)
@@ -639,7 +646,7 @@ if(nrow(all.outliers >0)){
     ) |> 
     arrange(desc(count)) |> 
     slice_max(count, n = how.many.most.freq.outlier.plots) |> 
-    select(phenotype)
+    dplyr::select(phenotype)
   
   pdf(file.path(zscore.boxplot.dir, "most_freq_outliers_boxplot_outlier_figs.pdf"), 20, 20)
   print(

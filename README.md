@@ -143,7 +143,7 @@ Sourced by all three analysis scripts. Contains:
 | 3. Plot Export | `print_fixed_panel_size()` — exports ggplots as PDFs with fixed panel dimensions |
 | 4. Data Quality & Imputation | `make_na_summary`, `filter_na_summary`, `median_imputation_by_strain_and_tx`, `complete_and_impute` |
 | 5. Feature Selection | `select_consistent_features` — directional consistency filter + signal-to-noise ranking |
-| 6. Dimensionality Reduction | `sPCA_sPLSDA_by_group` — full sPCA + sPLS-DA wrapper returning figures and data frames |
+| 6. Dimensionality Reduction | `tune_spca_model` (expensive keepX/ncomp search, results cached to CSV) plus `sPCA_by_group` and `sPLSDA_by_group` — two independent models over the same feature block, each returning figures and data frames |
 | 7. Cross-Validation | `loocv`, `loocv_multiclass` — LOO-CV for binary and multi-class sPLS-DA models |
 | 8. Statistical Utilities | `bootstrap_rps_skill` — paired bootstrap CI for the RPS skill score |
 | 9. Visualization Utilities | `plot_or_latent_diagram` — CLM latent variable threshold diagram |

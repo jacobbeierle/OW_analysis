@@ -207,7 +207,10 @@ if(length(metadata.qc.check)){
 }
 
 #Merge Metadata
-nextflow_dataset.final <- left_join(metadata, nextflow_dataset.metadata_not_merged, by = "FileName")
+nextflow_dataset.final <- right_join(metadata, nextflow_dataset.metadata_not_merged, by = "FileName")
+nextflow_dataset.final <- nextflow_dataset.final |> 
+  rename(MouseID=MouseID.x) |> 
+  dplyr::select(!c(MouseID.y))
 
 #Publish CSV--------------------------------------------------------------------
 

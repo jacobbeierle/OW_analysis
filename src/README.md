@@ -5,6 +5,13 @@ curated Nextflow dataset through imputation, dimensionality reduction, dose-resp
 modelling, and figure generation. All scripts set `setwd()` to the project root and source
 `src/utils.R` for shared functions.
 
+`src/verify_cross_model.R` is not part of the pipeline: it is a standalone check for the
+cross-model validation section that fits and tunes nothing, so it runs in seconds. Source
+`OW_imputation_sPCA_LDA.R` through the cross-model helper definitions, then source it. It
+asserts that `comparison_group()` reproduces `CROSS_MODEL_MAP.csv` exactly, that no cell
+shares mice between its train and test frames, and that every training frame is large
+enough to tune. Run it after touching anything in that section.
+
 ---
 
 ## Main Analysis Scripts
@@ -25,7 +32,9 @@ All set in the Setup block at the top of the script:
 |---|---|---|
 | `na.max.pct.missing` | `25` | Passed by name to `filter_na_summary(perc_missing = )`. Branch 1 of the retention cascade below. (`OW_dose_response.R` uses a looser `50`.) |
 | `na.min.observations` | `3` | Passed by name to `filter_na_summary(min_n_not_na = )`. Branch 2 of the cascade. |
-| `sPCA_var_goal` | `0.90` | Cumulative-variance target handed to `sPCA_sPLSDA_by_group(var_threshold = )`; determines how many sparse PCs are retained. |
+| `sPCA_var_goal` | `0.90` | Cumulative-variance target handed to `tune_spca_model(var_threshold = )`; sets **K_max**, the deepest component the tuning search goes to. |
+| `run_spca_tuning` | `FALSE` | `TRUE` re-runs the multi-hour sPCA tuning pass. Leave `FALSE` to fit and plot from the saved table. |
+| `spca_tune_alpha` | `0.10` | Significance level for the sPCA component rule. A component is kept while its reproducibility is *significantly above that model's own chance floor*, stopping at the first that is not; minimum 2. Applied **at fit time**, so changing it costs nothing. Matches the alpha mixOmics uses in its own `t.test.process` keepX selection. |
 | `sPCA.width` / `sPCA.height` | `2` / `2` in | Panel (not page) dimensions for exported sPCA PDFs. |
 | `sPLSDA.width` / `sPLSDA.height` | `2` / `2` in | Panel dimensions for sPLS-DA scatter and cross-model projection PDFs. |
 | `dose_order` | `c("Naive", "10-50_1/day")` | Axis order for confusion matrices; also drives the relabel to "Baseline" / "Withdrawal". |
@@ -35,11 +44,15 @@ Thresholds and choices that are **hard-coded inline** rather than exposed at the
 
 - **Activity groups** — assigned by strain name in a `case_when()` (twice: once on the
   delta frame, once on the imputed frame). Low = 129S1/SvImJ, A/J, AKR/J, BALB/cJ;
-  High = C57BL/6J, CAST/EiJ, DBA/2J, NOD/ShiLtJ, SWR/J. These are *a priori* labels
+  High = C57BL/6J, CAST/EiJ, DBA/2J, NOD/ShiLtJ. These are *a priori* labels
   from published locomotor phenotypes, not data-derived clusters.
-- **Cross-validation** — `kfold_splsda(k_folds = 10, seed = 42, ncomp = 2, beta = 1)`
+- **Cross-validation** — `kfold_splsda(k_folds = 10, seed = 42, ncomp = NULL, beta = 1)`
   by default, always with `reference_group = "10-50_1/day"` (withdrawal is the positive
-  class). Exception-1 cells of the cross-group matrix likewise use `k_folds = 10L`.
+  class). `k_folds = 10` is a *request*: the effective `k` is capped at the number of
+  mice carrying the rarer treatment group, which bites on four models (BALB/cJ 5,
+  CAST/EiJ 9, DBA/2J 4, NOD/ShiLtJ 4). `ncomp = NULL` means "score at the
+  tuned `choice_ncomp`", which is 1 for [TODO: recount] of the eleven models. Exception-1 cells of
+  the cross-group matrix use `assign_folds_by_group()` and `k_folds = 10L` unchanged.
 - **Figure sizes** — confusion matrices print at 3 × 3 in, loading bar plots at
   `width = 20` in, heatmaps at 5.9 × 5 in page size / 8 mm cells.
 - **PC2 loading plot** — top 20 features by `abs(PC2)` on the delta sPCA.
@@ -121,11 +134,68 @@ deltas.
 
 #### 4. sPCA / sPLS-DA models
 
-Every model is one call to `sPCA_sPLSDA_by_group()` (`utils.R` §6), which internally
-drops zero-variance features, z-scores each remaining feature (`scale()`), auto-selects
-the sPC count, fits `mixOmics::spca()` and `mixOmics::splsda()`, and returns scores,
-loadings, figures, and both model objects. Method details are documented under
-`utils.R` §6 below.
+The sPCA and sPLS-DA analyses live in **separate sections** of the script, and no loop
+spans both. Both drop zero-variance features and z-score each remaining feature
+(`scale()`) via the shared `prep_model_matrix()`, then diverge: the sPLS-DA half fits
+`mixOmics::splsda()` against `contrast_col`, and the sPCA half is itself split in two.
+
+**The sPCA runs as two passes**, because tuning is expensive and figures are not:
+
+1. **`sPCA Tuning Pass`** — gated by `run_spca_tuning` (default `FALSE`). Calls
+   `tune_spca_model()` once per model, searching `keepX` for *every* component up to
+   K_max and recording each component's cross-validated reproducibility. Results go to
+   `spca_tuning_compiled.csv`. Cost scales as roughly `ncomp^1.9` — on the all-mice model
+   `ncomp = 2/4/8/16` takes 15.5/47.6/155/587 s — so a cold run over all 13 models is a
+   1.5–2.5 hour job. The 13 calls are written out explicitly, not looped, so any one
+   model can be re-tuned in isolation and merged back with `update = TRUE`.
+2. **`sPCA Models and Figures`** — reads that CSV, tests each component against its
+   model's chance floor at `spca_tune_alpha`, fits and plots. Seconds, and re-runnable in
+   a fresh session without re-tuning.
+3. **`sPCA Component-Reproducibility Diagnostics`** — **ungated**, like the cross-model
+   projection figures. Reads only the tuning table and refits nothing, so it changes no
+   figure or CSV produced by step 2. Renders the evidence for every component count in
+   three forms (per model, faceted, overlaid), each panel carrying that model's own chance
+   floor and its per-component significance boundary. Asserts that the components it marks
+   as retained are the components step 2 actually fitted — a check only possible after
+   step 2, since it compares against `sPCA_final_model_parameters.csv`.
+
+**Changing `alpha` does not require re-tuning.** The table stores every searched
+component, so `sPCA_by_group(alpha = )` re-selects components from the saved results. The
+sPLS-DA half has no equivalent pass; it still tunes inline.
+
+**The component rule was a flat threshold and is not any more.** `spca_tune_cor_min = 0.50`
+sat *below* the noise floor for four of the eight strain models, which inverted the counts:
+DBA/2J kept 11 of 11 components from 16 mice while all_mice kept 5 of 33 from 160. The rule
+is now a per-model significance test (see the `cor_mean` callout in §6), which moved the
+counts to:
+
+| model | flat 0.50 | test @ α=0.10 | | model | flat 0.50 | test @ α=0.10 |
+|---|---|---|---|---|---|---|
+| all_mice | 5 | **20** of 33 | | CAST/EiJ | 2 | **2** of 13 |
+| deltas | 9 | **15** of 31 | | DBA/2J | 11 | **2** of 11 |
+| all_mice_baseline | 8 | **13** of 25 | | BALB/cJ | 7 | **2** of 7 |
+| high_activity | 8 | **12** of 24 | | NOD/ShiLtJ | 6 | **2** of 6 |
+| low_activity | 4 | **6** of 29 | | 129S1/SvImJ | 7 | **7** of 13 |
+| C57BL/6J | 4 | **6** of 17 | | A/J | 6 | **5** of 15 |
+| AKR/J | 4 | **4** of 17 | | | | |
+
+Two consequences worth knowing. **PC1…PCk are bit-identical regardless of `ncomp`** —
+mixOmics deflates sequentially — so *no PC1×PC2 scatter changed*; what moved is
+`cum_var_explained` (all_mice 0.58→0.82, DBA/2J 0.91→0.47) and the width of the score and
+loading tables. And **the `min_ncomp = 2` floor fires for no model**: the four smallest land
+on 2 because their leading significant run genuinely *is* 2, so PC2 clears its chance floor
+for all 13 tuned models and every PC1×PC2 scatter is now cross-validated.
+
+**Three counts are one component from moving**, and the provenance says which: read
+`p_at_next` in `sPCA_final_model_parameters.csv`. all_mice_baseline's own cut is marginal
+(p = 0.093), NOD/ShiLtJ's is 0.081 — at α = 0.05 its run collapses to 1 and the floor
+*would* fire — and low_activity's next component sits at p = 0.111.
+
+The two analyses are independent — the sPLS-DA is fitted on the z-scored features
+directly, **not** on sPCA scores. Method details are under `utils.R` §6 below.
+
+Model objects follow the naming convention `sPCA_<name>` and `sPLSDA_<name>`; the table
+below names the sPCA object, with the sPLS-DA sibling in the sPLS-DA section.
 
 | Model object | Input | `contrast_col` | Colour / shape | `first_pheno_col` |
 |---|---|---|---|---|
@@ -133,13 +203,16 @@ loadings, figures, and both model objects. Method details are documented under
 | `sPCA_all_mice` | `all_imputed` | `tx` | tx | 6 |
 | `sPCA_strain_specific` (loop, ×9) | per-strain re-filtered + re-imputed | `tx` | tx | 6 |
 | `sPCA_strain_deltas` | delta frame + activity | `activity` | strain | 6 |
-| `sPCA_strain_deltas_activity` | delta frame + activity | `activity` | continuous `locomotion` (sPCA) / activity (sPLS-DA) | 6 |
+| `sPCA_deltas_loco` (legend) / `sPCA_deltas_activity` (no legend) | delta frame + activity | `activity` | continuous `locomotion` (sPCA) / activity (sPLS-DA) | 6 |
 | `sPCA_high_activity_mice` / `sPCA_low_activity_mice` | `all_imputed` split by activity | `tx` | tx | 7 (`activity` is relocated to column 1) |
 | `sPCA_all_mice.tx_shape_strain_color_sPLSDA` | `all_imputed` | `tx` | strain colour + `tx_shapes` | 6 |
 
-Each `tx`-contrast model is scored by `kfold_splsda(model_sPLSDA, reference_group = "10-50_1/day", group = <mouse_id>)`; the delta model is scored with
-`reference_group = "Low"`. Passing `group = mouse_id` is what makes the folds
-subject-grouped — a mouse's baseline and withdrawal rows always land in the same fold.
+Each `tx`-contrast model is scored by `kfold_splsda(<the whole sPLSDA_by_group result>, reference_group = "10-50_1/day", group = <mouse_id>)`; the delta model is
+scored with `reference_group = "Low"`. Note the first argument is the **fit object, not
+`$model_sPLSDA`** — the CV needs `X_raw` to re-scale inside each fold and
+`splsda_choice_ncomp` to score the tuned component, and passing a bare model errors out
+saying so. Passing `group = mouse_id` is what makes the folds subject-grouped — a
+mouse's baseline and withdrawal rows always land in the same fold.
 
 **Strain loop specifics.** The NA filter and median imputation are re-run *on the strain
 subset in isolation*, so each strain keeps its own feature set — strains with cleaner
@@ -180,41 +253,154 @@ this file, not in `utils.R`:
 | Helper | Role |
 |---|---|
 | `get_group_data()` / `model_strains()` | Resolve a group name to its rows / its constituent strains. |
-| `fit_group_model()` | Wraps `sPCA_sPLSDA_by_group()` with the same arguments as every other model and returns just `model_sPLSDA`. |
-| `predict_into()` | Z-scores the test features using the **training** set's means and SDs, then classifies with `predict(...)$class$centroids.dist[, 2]` (2-component centroid distance). |
+| `comparison_group()` | Classifies a cell as group 1/2/3/4 by strain-set containment. Reproduces `CROSS_MODEL_MAP.csv` 144/144 (asserted by `verify_cross_model.R`). Replaced `is_exception1()`. |
+| `cell_frames()` | Builds one cell's train/test frames on the model ∩ test feature set. `drop_model_mice = TRUE` is the group-3 de-overlap; a no-op for group 2. |
+| `cell_key()` / `tune_cell()` | Per-cell tuning. `cell_key()` makes a composite key (`High__C57BL6J`, `All__High__f03`) that goes in the `model` column of `tune_splsda_model()$df_summary`, which `splsda_spec()` then consumes unchanged. `tune_cell()` returns `NULL` when the rarest class is < 3, which is how a cell becomes `NA`. |
+| `fit_group_model()` | Fits the cell's **sparse** sPLS-DA from its own tuning rows and returns the **whole fit object** — callers need `splsda_choice_ncomp` to know which component to score at. |
+| `predict_into()` | Z-scores the test features using the **training** set's means and SDs, then classifies with `predict(...)$class$centroids.dist[, ncomp]` at the cell's own tuned component count. |
+| `cell_provenance()` / `na_cell()` | Per-cell provenance columns, and the all-NA row for an untunable cell. |
 | `train_score_df()` / `score_df()` / `centroid_df()` | Extract coordinates from `model$variates$X` and `predict()$variates` — deliberately *not* `X %*% loadings`, because only the variate space is the space `centroids.dist` classifies in. Component 1 is identical under both conventions; component 2 is not, because mixOmics deflates X between components. |
-| `align_signs()` / `apply_signs()` | PLS component signs are arbitrary, so each fold's loadings are dot-producted against a reference fit and flipped ±1 per component before scores are pooled. |
-| `cell_metrics()` | `caret::confusionMatrix()` with `positive = "10-50_1/day"` → accuracy, sensitivity, specificity, F1. |
-| `is_exception1()` | Flags cells where the model group strictly contains the test group. |
+| `projection_rows()` | Flattens one cell's figure payload (model layer / test layer / centroids) into the tidy rows written to `cross_model_projection_scores.csv`. |
+| `cell_metrics()` | Thin wrapper over `binary_metrics()` (utils.R §7) — the **same** definition the diagonal's `kfold_splsda()` uses, so the two halves of the matrix are comparable by construction rather than by inspection. Renames `recall`→`sensitivity`, `f_beta`→`f1`. This replaced a `caret::confusionMatrix()` call and dropped that dependency. |
 | `fit_pair_model()` / `fit_pair_model_kfold()` | The two off-diagonal fitting routes (below). |
 
 **Feature set per cell.** The most generous set possible: features passing the NA filter
 in the model group **∩** passing it in the test group, further reduced by the
-zero-variance drop inside `sPCA_sPLSDA_by_group()`.
+zero-variance drop inside `prep_model_matrix()`.
 
-**Leakage routing** — three cases:
+**Four comparison groups.** `CROSS_MODEL_MAP.csv` in the repo root is the specification;
+`comparison_group()` reproduces it exactly and `src/verify_cross_model.R` asserts that
+(144/144, census 12/92/20/20). Groups 3 and 4 are exact transposes, hence equal counts.
+Every group fits a **sparse, per-cell-tuned** model; the group determines only how the
+test set is made leakage-free.
 
-- **Diagonal** — reuses the pre-computed k-fold metrics from
-  `compiled_conf_matrix_summary.csv` (built in the preceding section by globbing every
-  `*_sPLS-DA_kfold_summary.csv`). No refit, no projection figure.
-- **Exception 1** (model group ⊃ test group; e.g. All × BALB/cJ, High × DBA/2J) —
-  `fit_pair_model_kfold()` runs 10-fold CV that withholds *only the test-group mice*, so
-  all other mice always stay in training and the model remains representative of the
-  aggregate. Predictions are pooled across folds.
-- **Exception 2 and disjoint pairs** — `fit_pair_model()` trains on the full model group
-  and predicts the test group **with the model's own training strains removed**. This is
-  a no-op for disjoint pairs and drops the overlap otherwise (High model × All test is
-  therefore scored on Low mice only — and its projection figure plots fewer points than
-  the "All" label implies).
+- **Group 1 — diagonal** (12 cells). Reuses the pre-computed subject-grouped k-fold
+  metrics from `compiled_conf_matrix_summary.csv` (built in the preceding section by
+  globbing every `*_sPLS-DA_kfold_summary.csv`). No refit, no projection figure. Uses the
+  model group's **own full feature set**, so its stored tuning row is directly valid.
+- **Group 2 — disjoint** (92 cells). No shared mice; train on the model group, project
+  the test group.
+- **Group 3 — model ⊂ test** (20 cells). The model's own mice sit inside the test set, so
+  `cell_frames(drop_model_mice = TRUE)` removes them before projecting — without that,
+  the model would be scored on its own training animals. Consequence when reading a tile:
+  it tests on fewer mice than its column label implies, so `High × All` is really *High
+  tested on Low mice* and returns the identical number to `High × Low`.
+- **Group 4 — test ⊂ model** (20 cells). `fit_pair_model_kfold()` withholds *only the
+  test-group mice*, so all other mice always stay in training and the model remains
+  representative of the aggregate. Each fold is **re-tuned as well as refit**, and
+  predictions are pooled across folds into one confusion matrix so every test observation
+  is classified exactly once. Folds come from `assign_folds_stratified_by_group()` with
+  `k` capped at the rarest class's mouse count — stratification matters more here than it
+  used to, because a single-class training fold would now break `tune.splsda()`, not just
+  the fit. **The group-4 projection figure is not drawn from the folds** — see §7.
 
-Each off-diagonal cell also writes a projection figure via `plot_cross_model_projection()`
-(`utils.R` §6): the test group as solid circles, the model group behind it as translucent
-triangles (`alpha = 0.25`), and the classifying centroids as X marks. For Exception-1
-cells each test mouse is plotted at the score from the fold model that actually
-classified it, sign-aligned to a reference fit whose own test mice are removed from the
-background layer.
+**Comparability caveat for the methods.** Group 1 uses the model group's full feature set
+while groups 2–4 use the model ∩ test intersection, so diagonal-vs-off-diagonal
+differences partly reflect feature availability, not only generalization. Unavoidable — a
+model cannot be tested on features the test group lacks.
 
-#### 7. Heatmaps
+**Cost and gating.** The matrix now runs 282 `tune.splsda()` calls (92 group-2 + 20 group-3 +
+150 group-4 fold tunes + 20 group-4 reference-fit tunes), measured at 55 minutes, so it is
+gated behind `run_cross_model_validation` (default `FALSE`) like the tuning passes. The gated pass writes **two** CSVs — the metrics
+(`cross_group_model_performance.csv`) and every plotted coordinate
+(`cross_model_projection_scores.csv`). Both the heatmap section and the projection section
+read from disk, so every figure re-renders without rebuilding the matrix. Only a change to
+the *models* needs the gate.
+
+**Untunable cells.** `tune_cell()` returns `NULL` when a training frame's rarest class is
+< 3, and the cell reports `NA` rather than being silently fitted non-sparse; for a group-4
+cell, one untunable fold makes the whole cell `NA`, because dropping a fold would leave
+test observations unclassified. On the current data **no cell is untunable**, but several
+small strain model groups sit close to the boundary (rarest class = 3), so a single lost
+animal could blank a strain's cells. Treat a blank tile as a signal that upstream
+filtering moved. The bigger practical caveat is fragility rather than failure:
+[TODO: recount] of [TODO: recount] cells are tuned on a rarest class of ≤ 5 (the DBA/2J,
+NOD/ShiLtJ and BALB/cJ model groups), which is why `train_min_class_n` and `folds_used`
+are recorded per cell.
+
+#### 7. Cross-model projection figures
+
+A separate, **ungated** section renders every off-diagonal cell from
+`cross_model_projection_scores.csv`. Restyling, re-thresholding and re-laying-out therefore
+cost seconds rather than the full matrix. Two outputs per model, both from the *same*
+`plot_cross_model_projection()` call so a panel cannot look one way alone and another way
+in the grid:
+
+- `<MODEL>/<TEST>_projected_to_<MODEL>.pdf` — one cell. Panel size depends on the cell's
+  dimensionality (see below): 3.5 × 3.5 in for a 2-D scatter, 5 × 1.5 in for a 1-D strip
+  (`projection_cell_width_2d`/`_height_2d`/`_width_1d`/`_height_1d`, kept separate from the
+  `sPLSDA.width`/`sPLSDA.height` that size the other sPLS-DA scatters in this script, which
+  must not move because of this section).
+- `<MODEL>/_grid_<MODEL>.pdf` — that model's 11 test sets at once, assembled by
+  `print_fixed_panel_size_grid()` (`utils.R` §3) into a 4-wide gtable. Panel *width* is one
+  uniform value (`projection_grid.width`, 2.2 in) for every panel in the grid, necessarily so:
+  `gtable::rbind()` reconciles column widths across every row it stacks (one shared width per
+  column position for the whole table), so a column that ever holds a wider panel stretches
+  that same column in every other row too — there is no way to keep a 2-D panel's width from
+  being pulled to match a 1-D panel's if they ever land in the same column position. Panel
+  *height* has no such constraint (`rbind()` keeps each row's own height), so a mixed model
+  (`Low`, `CAST/EiJ`) gets two heights: 2-D cells at `projection_grid.height` (1.9 in), 1-D
+  cells at the shorter `projection_grid.height_1d` (1.0 in). `render_projection_model()`
+  reorders panels 2-D-first/1-D-last before handing them to
+  `print_fixed_panel_size_grid()`, which pads each such run to a full row on its own — so the
+  1-D strips land in short rows of their own underneath the 2-D scatters, rather than a mixed
+  row being forced to the taller height. This is what actually brings the 1-D panels close
+  enough together to compare at a glance.
+
+Point size itself (`point_size = 2` etc.) is unchanged from the previous, smaller panels —
+only the canvas grew, specifically so that overlapping points pull apart visually rather
+than points being drawn larger.
+
+**These are quality-control figures, not evidence.** They exist to scan score distributions
+for extreme animals. The heatmap is the assessment.
+
+**Dimensionality.** A panel is drawn in as many components as its cell was *scored* at,
+capped at two. Most cells score on comp 1 alone — 104 of 132 — and so appear as a strip
+with class on y and jitter for legibility, because the classifier never consulted a second
+axis. Nothing is lost by reading comp 1 off the 2-component fit: mixOmics fits components
+sequentially, so comp-1 variates, loadings and class centroids are bit-identical to what a
+1-component fit produces. `comp2` is written to the CSV for every cell regardless, so a
+panel can be forced to 2-D at render time (`force_ncomp = 2`) without refitting. The two
+geometries are also sized differently in the standalone PDFs: a 1-D strip is drawn shorter
+than a 2-D scatter (its two classes sit close together, which is what makes them easier to
+compare) and wider (spreading points along comp 1 is a strip's only way to pull an overlap
+apart).
+
+**Group 4 is in-sample, by design.** Its k fold models each re-tune and re-fit on their own
+rows, so their latent spaces differ in scale and rotation, not merely in the arbitrary sign
+of a PLS component — one cell spans `keepX` `10/10/10/10` to `25/50/50/10/400`. Overlaying
+them draws a picture of no single model, against centroids averaged over ten different
+fits. The figure therefore uses the reference fit alone: one space, its own real centroids.
+A group-4 test set is a strict row-subset of the model group (asserted in
+`verify_cross_model.R` §4 — same `network_filename`, identical imputed values), so its mice
+are read straight off that fit's training variates and the panel partitions the model group
+rather than re-projecting anything. Panel titles carry `(in-sample)`. This replaced the
+fold-pooling and sign-alignment path; `align_signs()` / `apply_signs()` are gone.
+
+**Centroid color.** The X mark is drawn a darker shade of the same class color as the point
+cloud it belongs to (`darken_hex()`, `utils.R` §6), not a value pulled from a second palette
+— ggplot allows only one scale per aesthetic, and the model/test layers already claim
+"colour" for the discrete class scale, so the centroid's per-row hex is passed as a plain
+(non-`aes`) `colour =` vector, which bypasses the scale system rather than competing with it.
+`centroid_darken` (default 0.35) sets how much darker.
+
+**Outlier labels.** Only TEST-set points are ever labelled (the model/background layer never
+carries the flag column `plot_cross_model_projection()` looks for). A test point is labelled
+when it sits more than `projection_outlier_units` (default 20, in comp-score units) from the
+centroid of its **own metadata class** — ground truth, not the predicted label — on *either*
+plotted component. This is a flat distance, not a statistical one, and deliberately blind to
+which side of the decision boundary a point lands on: a label means "far from where this
+mouse's own treatment group actually is," never "misclassified" (the confusion-matrix metrics
+already answer that separate question). A mouse can be labelled while sitting on the *correct*
+side of the boundary, e.g. several DBA/2J Naive mice project correctly into `CAST/EiJ`'s Naive
+half-space on comp 1 while still landing 30–95 units out on comp 2 — extreme, not wrong.
+
+**Each panel is its own latent space.** A cell is fitted on the features both its groups
+support, so the eleven panels in one grid have eleven different feature sets and their axes
+are not comparable across panels. Compare a point to the cloud it sits in, never to a point
+in the panel beside it.
+
+#### 8. Heatmaps
 
 `plot_cross_group_heatmap()` (defined in this script) renders the matrix with
 `ComplexHeatmap::Heatmap`, row- and column-split into Aggregate / Low / High blocks via a
@@ -233,14 +419,27 @@ black to white above 0.6).
 - `results/preprint_figures/` — `treatment_summary.csv`
 - `results/preprint_figures/sPCA_plots/` (+ `strain_specific/`, `deltas/`) — PC1×PC2
   scatters, variance-explained bar plots, PC score tables, feature loading tables
+- `results/preprint_figures/sPCA_plots/spca_tuning/` — `spca_tuning_compiled.csv`,
+  `spca_tuning_curves.csv`, `<model>_tuning.pdf` keepX curves, and the two tables every
+  component count is argued from, at different grains:
+  `sPCA_final_model_parameters.csv` (one row per fit — selection evidence *and* fit
+  provenance, consolidated) and `spca_component_selection.csv` (one row per model ×
+  component — the per-component test results behind each count)
+- `results/preprint_figures/sPCA_plots/spca_tuning/component_reproducibility/` —
+  `<model>_component_repro.pdf` ×13 and two cross-model views:
+  `_facet_component_repro.pdf`, `_overlay_component_repro.pdf`
 - `results/preprint_figures/sPLS-DA_plots/` (+ `strain_specific/`, `deltas/`) — comp1×comp2
   scatters, comp-1 loading bar plots, score and loading tables, `na_filter_report.csv`,
   `na_filter_reasons.csv`
 - `results/preprint_figures/sPLS-DA_plots/conf_matrix/` — per-model confusion matrix PDFs
   and k-fold summary CSVs, `compiled_conf_matrix_summary.csv`,
   `cross_group_model_performance.csv`, and the four metric heatmaps (×2 variants)
+- `results/preprint_figures/sPLS-DA_plots/cross_model_projections/` —
+  `cross_model_projection_scores.csv` (every plotted coordinate; the handoff between the
+  gated pass and the ungated render section)
 - `results/preprint_figures/sPLS-DA_plots/cross_model_projections/<MODEL>/` —
-  `<TEST>_projected_to_<MODEL>.pdf`, one per off-diagonal cell
+  `<TEST>_projected_to_<MODEL>.pdf`, one per off-diagonal cell, plus
+  `_grid_<MODEL>.pdf`, that model's 11 test sets in one 4 × 3 figure
 
 ---
 
@@ -251,7 +450,7 @@ ranked variable (Baseline < Low < High) rather than unordered classes, fits a re
 cumulative link model (CLM) per strain, measures cross-strain generalisation, and projects
 two held-out cohorts through the fitted models.
 
-This script contains **no sPCA or sPLS-DA** — `sPCA_sPLSDA_by_group()` is never called
+This script contains **no sPCA or sPLS-DA** — neither `sPCA_by_group()` nor `sPLSDA_by_group()` is ever called
 here. All dimensionality-reduction models live in `OW_imputation_sPCA_LDA.R`.
 
 #### User-selected parameters
@@ -571,17 +770,46 @@ Organised into **ten** numbered sections:
 |---|---|---|
 | 1 | Colour palettes & point shapes | all three analysis scripts |
 | 2 | `theme_strain_deltas`, `theme_sPCA`, `theme_sPLSDA` | delta figs + dose response; the two sPCA/sPLS-DA themes are applied only from inside §6 |
-| 3 | `print_fixed_panel_size`, `print_fixed_panel_size_multi` | all three |
+| 3 | `print_fixed_panel_size`, `print_fixed_panel_size_multi`, `print_fixed_panel_size_grid` | all three (`_grid` imputation only) |
 | 4 | `make_na_summary`, `filter_na_summary`, `median_imputation_by_strain_and_tx`, `complete_and_impute` | imputation + dose response |
 | 5 | `select_consistent_features` | delta figs |
-| 6 | `sPCA_sPLSDA_by_group`, `plot_cross_model_projection` | imputation only |
-| 7 | `assign_folds_by_group`, `kfold_splsda`, `loocv`, `loocv_multiclass` | imputation (`kfold_splsda`) + dose response (`assign_folds_by_group`) |
+| 6 | `tune_spca_model`, `write_spca_tuning`, `read_spca_tuning`, `spca_spec`, `sPCA_by_group`, `sPLSDA_by_group`, `plot_cross_model_projection`, `darken_hex`; the component rule `spca_component_tests`, `spca_leading_run`, `.spca_resolve_ncomp`, `spca_null_cor`; diagnostics `spca_reproducibility_table`, `spca_reproducibility_summary` and the three `plot_spca_component_repro*` builders | imputation only |
+| 7 | `binary_metrics`, `assign_folds_by_group`, `assign_folds_stratified_by_group`, `kfold_splsda`, `loocv`, `loocv_multiclass` | imputation (`binary_metrics`, `kfold_splsda`, `assign_folds_stratified_by_group`) + dose response (`assign_folds_by_group`) |
 | 8 | `bootstrap_rps_skill` | dose response |
 | 9 | `plot_or_latent_diagram` | dose response |
 | 10 | `escape_latex`, `latex_sci`, `latex_round`, `df_to_latex`, `write_latex_table` | delta figs + `create_summary_table.R` |
 
-> **What "sparse" means here.** `sPCA_sPLSDA_by_group()` calls `mixOmics::spca()` and
-> `mixOmics::splsda()` **without a `keepX` argument**.
+> **What "sparse" means here.** `mixOmics` applies its lasso soft-threshold only
+> when `keepX` is supplied; omitting it retains every variable, so an "sPCA"
+> without `keepX` is just ordinary PCA. Because that failure is silent, sparsity
+> is never left to a default.
+>
+> **sPCA:** `sPCA_by_group()` cannot tune at all — it *requires* a tuning table
+> and takes `keepX` from it. A non-sparse fit only happens for a model that
+> literally could not be cross-validated (`status = "skipped_small_n"`, n < 9),
+> and that is recorded per model in `spca_tuning_compiled.csv`.
+>
+> **sPLS-DA:** `sPLSDA_by_group(tune_splsda = )` defaults to `TRUE`, but the
+> pipeline overrides it with the script-level `tune_splsda_models` (default
+> `FALSE`), because that flag also switches on tuning inside `fit_group_model()`,
+> which runs a few hundred times across the cross-group matrix.
+>
+> Read `status` in the sPCA tuning table, or `splsda_tune_status` on any sPLS-DA
+> result, to see which path a model took.
+>
+> **`tune.spca()` cannot choose a component count.** It returns only
+> `choice.keepX` and `cor.comp` — there is no `choice.ncomp`, unlike
+> `tune.splsda()`. So `tune_spca_model()` searches components 1..K_max and
+> records each one's reproducibility, and `spca_spec()` applies the
+> leading-contiguous-run rule at fit time.
+>
+> **K_max is capped twice.** First by the `sPCA_var_goal` cumulative-variance
+> rule, then by cross-validation feasibility: `tune.spca()` fits each fold on
+> `n × (folds−1)/folds` rows, and no PCA can extract more components than its
+> input has rows. Measured on BALB/cJ (n = 11, 3 folds, 7 rows per training
+> fold), `ncomp = 7` succeeds and `ncomp = 8` errors — while the variance rule
+> asks for 8. Both `k_max_var` and `k_cv_max` are recorded, so a capped model is
+> never mistaken for one whose reproducibility simply ran out.
 >
 > mixOmics *does* implement sparsity as a lasso — it documents `spca()` as "sparse
 > principal component analysis for variable selection using singular value decomposition
@@ -668,6 +896,30 @@ share a column width and their x-axes line up. It bypasses patchwork's layout en
 sizing reliability — used for the combined latent + score figure in the dose-response
 script.
 
+`print_fixed_panel_size_grid(plots, filename, panel_width, panel_height, ncol = 4)`
+generalises that to two dimensions, for the cross-model projection grids. `panel_width` is a
+single scalar shared by every panel — necessarily, since `gtable::rbind()` reconciles column
+widths across every row it stacks (one shared width per column position for the whole table),
+so a column that ever holds a wider panel stretches that same column in every other row.
+`panel_height`, by contrast, may be a vector, one value per plot: `rbind()` has no such
+cross-row coupling for height, each row keeps its own. Plots sharing a *row* still get one
+height (`gtable::cbind()` reconciles row heights the same way `rbind()` reconciles column
+widths), so `panel_height` is padded to a full row per **contiguous run** of equal height, not
+just once at the end — callers must pre-sort `plots` so same-height panels are contiguous
+(the cross-model projection grid sorts 2-D panels before 1-D so the shorter 1-D strips land in
+short rows of their own). Both `cbind` and `rbind` use `size = "max"` rather than `"first"`,
+because a grid mixes panels with different axis furniture (class-name break labels on a 1-D
+panel, numeric labels on a 2-D one) and `"first"` would clip whichever is wider/taller than the
+reference panel; and each contiguous run is padded with an empty `gtable` so `cbind` stays
+conformable when its panel count is not a multiple of `ncol`.
+
+> **Trap.** `print_fixed_panel_size()` accepts a faceted or patchwork plot and **fails
+> silently**: facet panels are named `panel-1-1`, `panel-2-1`, … so `g$layout$name == "panel"`
+> matches nothing, the size assignments write into `integer(0)`, and the PDF comes out at
+> whatever size the grob happened to be — no error, no warning. `print_fixed_panel_size_grid()`
+> asserts `nrow(panel_idx) == 1L` on each input for exactly this reason. `OW_strain_delta_figs.R`
+> sidesteps it by exporting its faceted survey figures through a raw `pdf()` call.
+
 #### §4 — Data quality & imputation
 
 The four functions are designed to be called in order; see the retention-cascade callout
@@ -714,26 +966,144 @@ supply the cutoffs.
 
 #### §6 — Dimensionality reduction
 
-**`sPCA_sPLSDA_by_group()`** is the workhorse behind every scatter plot in the paper. One
-call performs the whole sequence:
+**`sPCA_by_group()`** and **`sPLSDA_by_group()`** are the workhorses behind every scatter
+plot in the paper. They are two independent models over the same feature block — the
+sPLS-DA is fitted on the z-scored features directly, **not** on sPCA scores — so each can
+be tuned, refitted or restyled without disturbing the other.
 
-1. **Preprocessing** — drops zero-variance features, then z-scores each remaining feature
-   with `scale()`. (mixOmics is then called with its own `center`/`scale` defaults still
-   `TRUE`, which is a no-op on already-standardised data.)
-2. **Component selection** — when `spca_ncomp` is `NULL` (always, in this project) it runs a
-   *standard* `prcomp()` first, takes the cumulative variance curve, and picks the smallest
-   rank reaching `var_threshold` (default `0.90`). That rank is capped at
-   `min(n_obs, n_features) - 1`, and if the threshold is never reached it falls back to the
-   cap with a warning. The chosen count is reported via `message()`.
-3. **sPCA** — `mixOmics::spca(ncomp = <selected>, max.iter = 1000)`.
-4. **sPLS-DA** — `mixOmics::splsda(ncomp = 2)` against `contrast_col`.
-5. **Figures** — PC1×PC2 and comp1×comp2 scatters (point size 2, legend suppressed unless
-   `include_legend = TRUE`), a variance-explained bar plot, and a comp-1 loading bar plot
-   filtered to `abs(comp1) > 0.05`. With `splsda_ncomp = 1` the scatter degrades gracefully
-   to a jitter plot on LD1.
+**Shared** — `prep_model_matrix()` drops zero-variance features, then z-scores each
+remaining feature with `scale()`. (mixOmics is then called with its own `center`/`scale`
+defaults still `TRUE`, which is a no-op on already-standardised data.) It also resolves the
+metadata columns carried into the score tables, and the feature count the `keepX` grids
+are clipped to.
 
-Colour and shape are fully parameterised (`spca_color_var`, `sPLSDA_shape_var`, …). An
-internal `apply_color_scale()` detects whether the mapped column is numeric and switches
+**`tune_spca_model(df, model_name, ...)`** is the expensive half:
+
+1. **K_max** — a *standard* `prcomp()` cumulative-variance curve gives the smallest rank
+   reaching `var_threshold` (default `0.90`), capped at `min(n_obs, n_features) - 1` and
+   again by cross-validation feasibility (see the "sparse" note above).
+2. **Search** — `mixOmics::tune.spca(ncomp = K_max, ...)`, wrapped in a retry that steps
+   K_max down if mixOmics cannot fit the requested rank, so a long pass degrades rather
+   than aborting.
+3. **Record** — per component, the selected `keepX`, its cross-validated reproducibility
+   (`cor_mean`/`cor_sd`), and whether that `keepX` came from mixOmics' parsimony rule or a
+   fallback to the curve's peak. It applies **no** threshold and chooses **no** component
+   count.
+
+   It deliberately takes no `contrast_col` or `other_metadata`: `prep_model_matrix()`
+   derives the feature matrix from `first_pheno_col` alone, so `df` plus `first_pheno_col`
+   reproduce exactly the matrix the fitter will later use. That is the invariant binding
+   the two stages together.
+
+**`spca_spec()`** then cuts the saved table and **`sPCA_by_group()`** fits it. The rule is a
+per-model significance test, in three primitives that everything else consumes:
+
+- **`spca_component_tests(rows, alpha)`** — the test, in one place. A one-sided, one-sample
+  **Student's t-test** (one sample against a fixed constant, so not Welch). The sample is the
+  `nrepeat` = 5 repeat-level mean reproducibilities; the reference constant is `null_cor`
+  from `spca_null_cor()`; H₀ `mean = null_cor` against H₁ `mean > null_cor`, one-sided because
+  a component *below* its chance floor is not evidence of anything.
+  `t = (cor_mean − null_cor) / (cor_sd / √nrepeat)` on `nrepeat − 1 = 4` df,
+  `p = pt(t, 4, lower.tail = FALSE)`, significant iff `p < alpha`.
+- **`spca_leading_run()`** — the prefix rule: the length of the leading run of significant
+  components. The first non-significant component and every component after it is dropped,
+  even if a later one would have passed. That is mechanical, not stylistic — component *k* is
+  scored on a test matrix deflated by components 1…k−1, so a value following a
+  non-reproducible component is not a measurement of anything.
+- **`.spca_resolve_ncomp()`** — the `min_ncomp = 2` floor (every model draws a PC1×PC2
+  scatter) and the `skipped_small_n` short-circuit.
+
+`spca_spec()` *returns* its `tests` frame, and `spca_reproducibility_table()` calls the same
+primitives, so the fits, the provenance log and the figures cannot disagree — the driver
+asserts they don't.
+
+> **What the p-value is not.** The 5 repeats are re-partitions of the *same* animals at the
+> same fold count, so `cor_sd` measures sensitivity to fold assignment, not sampling
+> variability of the phenotype. The repeats are positively correlated, the denominator is
+> therefore understated, and the test is **anti-conservative** relative to a population
+> claim. Read a significant component as "reproducible across re-partitions of these mice",
+> never "would replicate in new mice". A 40,000-draw Monte Carlo null validated the
+> *location* of `null_cor` to three decimals on all 13 tuned models and reproduced the
+> retained count for 12 of 13 — but it sampled *independent* per-fold `|r|`, which is exactly
+> the assumption that fails in the denominator. The floor is validated; the SE's calibration
+> is not.
+>
+> **Multiple testing is documented, not corrected.** The rule stops at the first failure, so
+> a false positive buys `α/(1−α) ≈ 0.11` expected extra components — one model in nine gains
+> one. Only `k+1` of up to 33 tests is consumed and *which* ones depends on the outcomes, so
+> this is a sequential stopping rule, not a multiple-comparison family. A Bonferroni over 33
+> would also be wrong on its own terms: the tests are strongly dependent (deflation, shared
+> repeats) and it would drive α to 0.003.
+
+> **`cor_mean` does not start at zero, and its floor differs per model.** It is
+> `abs(cor(cross-validated component, full-data component))`, and the `abs()` puts the value
+> under *no* reproducibility at `E|r| = 2/((m−2)·B(½,(m−2)/2))` for a test fold of `m` rows —
+> 0.64 at m = 3, 0.42 at m = 5, 0.14 at m = 32. `spca_null_cor(n_obs, folds)` computes it from
+> the model's **exact** fold sizes: mixOmics splits with
+> `split(sample(seq_len(n)), seq_len(folds))`, so fold *i* holds `seq(i, n, by = folds)` and
+> the sizes are unequal integers. Interpolating a fractional `n/folds` is materially wrong —
+> E|r| is steeply convex near m = 3, and DBA/2J gives 0.609 from its real 4/3/3/3/3 split
+> versus 0.64 evaluated at m = 3.2.
+>
+> Fold sizes on this project run from 3 to 32, so **any single flat threshold is a different
+> stringency for every model** — which is why there isn't one. Under the retired
+> `spca_tune_cor_min = 0.50` the threshold sat *inside* the noise floor for DBA/2J (0.61),
+> NOD/ShiLtJ (0.59), BALB/cJ (0.55) and CAST/EiJ (0.53), and the counts came out inverted:
+> **DBA/2J retained 11 components from 16 mice while all_mice retained 5 from 160.** Testing
+> each component against its own model's floor inverts exactly that; the before/after table is
+> in the driver's §4 notes above.
+
+**`spca_reproducibility_table()`** is pure assembly around those primitives: it adds
+`null_cor`, `t_stat`, `p_value`, `cor_sig_min` (the `cor_mean` a component would have needed
+at its own `cor_sd` to be significant — what the figures draw), `cor_ci_lo`, `significant`,
+`k_significant` and `k_retained`. `spca_reproducibility_summary()` collapses it to one row per
+model — held in memory, not written, because `spca_param_row()` persists the same facts from
+the *fit* side and keeping the two derivations separate is what makes the driver's assertion
+meaningful.
+
+Two column subtleties worth knowing. **`retained` means *fitted*, not *significant***: it is
+`component <= k_retained`, and `k_retained` is the resolved count after the floor and the
+short-circuit — so the two can disagree in both directions, and the figures mark both
+(`significant & !retained` is 41 of 241 here; `retained & !significant` is 0 at α = 0.10 and
+appears at 0.05). And **`significant` is logical `NA`, never `FALSE`, where the test is
+undefined** — `FALSE` asserts "tested and failed", `NA` says "not testable", which is the
+`skipped_small_n` case. Note `cor_sd` collapses to ~1e-6 on component 1, which rules out any
+`cor_mean / cor_sd` standardisation.
+
+Three figure builders consume that table, all from one call so they cannot disagree:
+`plot_spca_component_repro()` (one model, single panel — chance band, per-component
+significance dashes, a cut line labelled `k = <retained> / <searched>`, filled/open points for
+the prefix rule, an × on significant components the prefix rule excluded anyway, and a red
+ring on any component fitted *despite* not being significant),
+`plot_spca_component_repro_facet()` and `plot_spca_component_repro_overlay()`. The overlay
+carries no reference level at all — there is no flat line to draw, and 14 chance floors on one
+panel is unreadable; its caption says the curves are not comparable across models.
+
+> **Trap.** `plot_spca_component_repro_facet()` returns a *faceted* plot and must never be
+> passed to `print_fixed_panel_size()` — see the trap note in §3. Export it with a raw `pdf()`
+> call, or build the same grid from `plot_spca_component_repro()` panels and
+> `print_fixed_panel_size_grid()`, which asserts single-panel input.
+
+Back to fitting:
+
+1. **sPCA** — `mixOmics::spca(ncomp = <from the table>, keepX = <from the table>, max.iter = 1000)`.
+2. **Figures** — a PC1×PC2 scatter (point size 2, legend suppressed unless
+   `include_legend = TRUE`) and a variance-explained bar plot. Loadings are returned as a
+   matrix (`df_spca_feature_loadings`); there is no PC loadings bar plot.
+
+`sPLSDA_by_group()` then:
+
+1. **sPLS-DA** — `mixOmics::splsda(ncomp = 2)` against `contrast_col`.
+2. **Figures** — a comp1×comp2 scatter and a comp-1 loading bar plot filtered to
+   `abs(comp1) > 0.05`. With `splsda_ncomp = 1` the scatter degrades gracefully to a jitter
+   plot on LD1.
+
+`contrast_col` is required by `sPLSDA_by_group()` (it is the response) but optional on
+`sPCA_by_group()`, where it is carried into `df_spca_scores` as metadata only — the sPCA
+fit itself is unsupervised and ignores it.
+
+Colour and shape are fully parameterised (`spca_color_var`, `sPLSDA_shape_var`, …). A
+shared `apply_color_scale()` detects whether the mapped column is numeric and switches
 between `scale_*_manual` and `scale_*_gradientn` accordingly, which is how the same function
 renders both the discrete strain palette and the continuous locomotion gradient. When shape
 and colour are both mapped, `fill` is mapped too so the fillable shapes 21–25 colour
@@ -747,26 +1117,100 @@ correctly.
 > Scatter plots and classification results are therefore not drawn in quite the same
 > comp-2 space.
 
-**`plot_cross_model_projection(model_scores, test_scores, centroids, ...)`** renders one
-model's latent space with another group projected into it: model group as translucent
-triangles behind (`alpha = 0.25`, shape 17), test group as solid circles in front
-(shape 19, matching the standard scatters exactly), and the classifying centroids as X
-marks (shape 4, `size = 4`, `stroke = 1.4`).
+**`plot_cross_model_projection(model_scores, test_scores, centroids, ncomp = 2L, ...)`**
+renders one model's latent space with another group placed in it: model group as
+translucent triangles behind (`alpha = 0.25`, shape 17), test group as solid circles in
+front (shape 19, matching the standard scatters exactly), and the classifying centroids as
+X marks (shape 4, `size = 4`, `stroke = 1.4`) in a darker shade of the same class color
+(`centroid_darken`, default 0.35 — see `darken_hex()` below).
+
+`ncomp` picks the geometry and should be the count the cell was *scored* at, capped at 2.
+At 2 it is the comp1 × comp2 scatter; at 1 it is a horizontal strip with comp 1 on x and
+class on y — comp 1 stays on x in both so the two can share an axis in a grid. In the 1-D
+branch the class jitter is written into a `.y` column **before** any layer is added, and the
+label layer subsets that frame. This is not incidental: `position_jitter` draws its offsets
+per layer as a function of row count, so a label layer over the flagged *subset* would land
+where no point sits, even with a fixed `seed`.
+
+Points are labelled when `outlier_col` (default `.flag`) is a logical column on the score
+frame; the caller decides what is extreme, which is what keeps the rule a render-time
+decision this function has no opinion on (`OW_imputation_sPCA_LDA.R`'s
+`build_projection_panel()` sets it only on `test_scores` — see §6 above).
+
+**`darken_hex(hex, amount = 0.35)`** reduces each color's HSV "value" (brightness) by a
+fixed fraction, hue and saturation untouched, so a darkened color reads as a deeper shade of
+the same hue rather than an unrelated color. `grDevices::col2rgb()` / `rgb2hsv()` / `hsv()`
+only — no new dependency. Used exactly once: to derive the centroid color from the class
+color it marks, rather than pick a second, disconnected palette. Passed to `geom_point()` as
+a plain (non-`aes`) per-row vector rather than through a second `scale_colour_*`, since
+ggplot2 permits only one scale per aesthetic and the model/test layers already claim
+"colour" for the discrete class scale — a plain parameter bypasses the scale system
+entirely instead of competing with it.
 
 #### §7 — Cross-validation
 
-- **`assign_folds_by_group(group_vec, k_folds = 10, seed = 42)`** — the primitive that makes
-  every CV in the project subject-level. Shuffles the *unique* group ids and deals them
-  round-robin into folds, then maps each observation to its group's fold, so a mouse's
-  baseline and withdrawal rows can never straddle train and test. `k` is capped at the
-  number of unique groups. Used by both `kfold_splsda()` and `run_or_pipeline()`.
-- **`kfold_splsda(model, reference_group, group = NULL, k_folds = 10, seed = 42, ncomp = 2, beta = 1)`**
-  — subject-grouped k-fold CV for two-group sPLS-DA. `mixOmics::perf()` accepts only an
-  integer fold count and cannot take custom folds, so the refit/predict loop is written out
-  manually: refit on each training fold, classify the held-out fold by `centroids.dist` at
-  component `ncomp`, pool predictions across folds, then build the confusion matrix and
-  accuracy / specificity / recall / precision / F-beta. Returns
-  `performance_summary` + `fig_conf_matrix`, matching `loocv()`'s shape for drop-in use.
+There are **two** fold assigners, deliberately not merged. The stratified one is used by
+`kfold_splsda()` (the diagonal) and by `fit_pair_model_kfold()` (group-4 cells);
+`run_or_pipeline()` in the dose-response script is now the plain one's only caller.
+
+- **`binary_metrics(predicted, actual, reference_group, levels = NULL, beta = 1)`** — the
+  single definition of accuracy / specificity / recall / precision / F-beta / BER in this
+  project. Indexes the confusion matrix **by name**, never position, so a
+  `reference_group` that is not the first factor level cannot silently invert every
+  metric; returns `NA` rather than `NaN` for a rate whose denominator is zero. Called by
+  both `kfold_splsda()` (pooled and per-fold) and `cell_metrics()`, which is what makes
+  the diagonal and off-diagonal of the cross-group matrix comparable by construction.
+- **`assign_folds_by_group(group_vec, k_folds = 10, seed = 42)`** — the original primitive.
+  Shuffles the *unique* group ids and deals them round-robin into folds, then maps each
+  observation to its group's fold, so a mouse's baseline and withdrawal rows can never
+  straddle train and test. `k` is capped at the number of unique groups. Now used only by
+  `run_or_pipeline()`.
+- **`assign_folds_stratified_by_group(group_vec, class_vec, k_folds = 10, seed = 42, max_attempts = 100)`**
+  — subject-grouped *and* class-stratified, with `k` capped at the number of subjects
+  carrying the rarest class rather than the total subject count. Used only by
+  `kfold_splsda()`. **Why it exists:** only [TODO: recount] of [TODO: recount] mice
+  contribute both a baseline and a withdrawal observation, and [TODO: recount] strains
+  have none, so once `k` is capped at the smallest treatment group (as low as 3) the
+  plain assigner can put every minority-class mouse in one fold and leave that fold's
+  *training* set single-class — unfittable. For a strain with a small, lopsided
+  Naive/withdrawal split (e.g. 3 Naive-only, 5 withdrawal-only mice, `k = 3`), that
+  happens with probability `2/choose(8,3)` ≈ 3.6%, which under a fixed seed is a coin
+  already flipped.
+  Subjects are grouped into strata by the *set* of classes they contribute (Naive-only,
+  withdrawal-only, both), strata are visited in sorted-label order, and each stratum's
+  shuffled subjects are dealt onto a cursor **shared across strata** — dealing each
+  stratum from fold 1 independently would leave high-numbered folds empty. Because the
+  cursor fixes how many subjects each stratum sends to each fold, per-fold class
+  composition is seed-independent; verified across all 12 models × seeds 1–200, every
+  fold has both classes in train *and* test, so `max_attempts` never fires. Returns
+  `fold_ids`, `k`, `n_groups_smallest_class`, `n_groups` and a per-fold `fold_table`.
+- **`kfold_splsda(splsda_fit, reference_group, group = NULL, k_folds = 10, seed = 42, ncomp = NULL, beta = 1)`**
+  — leakage-controlled k-fold CV for two-group sPLS-DA. `mixOmics::perf()` accepts only an
+  integer fold count and cannot take custom folds, so the refit/predict loop is written
+  out manually. Three things each fold inherits, and one it pointedly does not:
+  - **`keepX`** from `model$keepX`, so a sparse model is not cross-validated by dense
+    refits. A non-sparse model stores `rep(ncol(X), ncomp)`, making this a no-op.
+  - **`ncomp`** defaults to `splsda_choice_ncomp` — what CV *chose* — not `splsda_ncomp`,
+    which `splsda_spec()` floors at 2 so the comp1 × comp2 scatter can be drawn. Those
+    differ for [TODO: recount] of the eleven models, and scoring at the floored count would report a
+    component the tuning rejected. Pass `ncomp` explicitly to override.
+  - **Scaling is *not* inherited.** `model$X` is z-scored on the full data, so refitting
+    from it lets every fold's centering see its own held-out mice. Each fold re-derives
+    center/SD from its training rows instead, as `run_or_pipeline()` does. This is why the
+    first argument is the whole `sPLSDA_by_group()` result (it needs `X_raw`), not
+    `$model_sPLSDA`; a bare model object is rejected with a message saying so.
+
+  Features constant *within* a training fold get `sd = 1`, so they centre to all-zero and
+  earn a near-zero loading. mixOmics tolerates this but emits `the standard deviation is
+  zero` from `cor()` — benign, and expected on the smaller strain models.
+
+  Returns `performance_summary` (pooled accuracy / specificity / recall / precision /
+  F-beta **first and unrenamed**, then `ber`, the across-fold accuracy/BER mean ± SD, and
+  provenance: `k_folds_used`, `k_folds_requested`, `n_obs`, `n_groups`,
+  `n_groups_smallest_class`, `ncomp_scored`, `ncomp_fitted`, `keepX_scored`,
+  `tune_status`, `seed`), plus `fig_conf_matrix`, `fold_metrics` and `fold_assignment`.
+  Read the fold spread against the fold sizes: at `k = 3` a fold holds 2–3 observations,
+  so per-fold accuracy takes only a few discrete values.
 - **`loocv()` / `loocv_multiclass()`** — leave-one-out equivalents built on
   `mixOmics::perf(validation = "loo")`, for 2-group and 3+-group models respectively.
   `loocv_multiclass()` adds per-class one-vs-rest metrics plus macro-averaged overall

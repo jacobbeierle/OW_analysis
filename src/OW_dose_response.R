@@ -17,28 +17,23 @@ library(tidyverse)
 library(grid)
 library(janitor)
 library(RColorBrewer)
+library(ordinalNet)
+library(patchwork)
+library(ComplexHeatmap)
+library(circlize)
 
 setwd("C:/Users/beierj/OneDrive - The Jackson Laboratory/Desktop/OW_preprint_analysis")
 
 source("src/utils.R")
 
-# NA-filtering QC thresholds. Retune the filter by editing these two values here;
-# every call site reads them by name.
-# Note these are LOOSER than the 25 / 3 used in OW_imputation_sPCA_LDA.R: the
-# dose-response designs split the same mice across 3-4 dose levels, leaving smaller
-# cells, so a 25% bar would strip most of the feature universe.
-#
-# filter_na_summary() walks a cascade over every strain x tx cell:
-#   1. more than 50% of the cell missing         -> discard the feature
-#   2. else, something missing but < 3 measured  -> discard the feature
-#   3. else                                      -> keep it, impute the NAs
-#
-# One cell hitting branch 1 or 2 removes the feature from that analysis group. Both
-# thresholds are inclusive, and branch 2 fires only when something is actually
-# missing -- the floor protects the imputation median, so a cell with nothing to
-# impute is never penalised for being small.
-na.max.pct.missing  <- 50   # branch 1 bar -> filter_na_summary(perc_missing = )
-na.min.observations <- 3    # branch 2 bar -> filter_na_summary(min_n_not_na = )
+or_base_path       <- "results/preprint_figures/dose_response/OR_modelling/"
+or_cross_path      <- paste0(or_base_path, "cross_strain/")
+first_pheno_col_or <- 6   # columns 1-5 are metadata; features start at column 6
+
+
+# Dose levels and display labels
+dose_levels_or_3dose <- c("Naive", "10-50_1/day", "20-100_2/day")
+dose_labels_or_3dose <- c("Naive" = "Baseline", "10-50_1/day" = "Low", "20-100_2/day" = "High")
 
 
 # =============================================================================
@@ -54,7 +49,7 @@ data.nextflow.raw$tx[grep("aseline", data.nextflow.raw$network_filename)] <- "Na
 
 
 # =============================================================================
-# 3 Doses, 4 Strains: Data Filtering and Imputation
+# Data Filtering and Imputation
 # =============================================================================
 
 # Retain only the 3-dose design (Naive, Low, High) for the four strains used in
@@ -103,18 +98,6 @@ strains <- data.frame(
 #   OR_kfold_cv_summary.csv         — per-class + overall performance metrics
 #   OR_rps_summary.csv / _per_obs   — Ranked Probability Score with bootstrap CI
 
-library(ordinalNet)
-library(patchwork)
-library(ComplexHeatmap)
-library(circlize)
-
-# Dose levels and display labels
-dose_levels_or_3dose <- c("Naive", "10-50_1/day", "20-100_2/day")
-dose_labels_or_3dose <- c("Naive" = "Baseline", "10-50_1/day" = "Low", "20-100_2/day" = "High")
-
-or_base_path       <- "results/preprint_figures/dose_response/OR_modelling/"
-or_cross_path      <- paste0(or_base_path, "cross_strain/")
-first_pheno_col_or <- 6   # columns 1-5 are metadata; features start at column 6
 
 # Helper: run the full CLM pipeline on a prepared feature matrix and save all outputs.
 # Arguments:
@@ -1157,6 +1140,64 @@ build_acute_probbars <- function(res, proj, mouse_ids) {
           axis.title  = element_text(size = 12, face = "bold"))
 }
 
+# 5d. Combined latent + score figure, laid out like the per-model
+#     OR_latent_score_combined.pdf: density diagram on top, score strip below,
+#     sharing one x-axis. No new analysis -- 5a and 5b are reused and only
+#     restyled, mirroring the fig_latent_top / fig_scores_bottom treatment in
+#     build_or_figures().
+#
+#   - Both panels get identical x limits so they register when stacked. The range
+#     spans training + Acute scores (5b already pads to that range), unlike the
+#     per-model figure which only needs the training scores.
+#   - Top panel drops its x-axis (the strip below carries the shared one), drops
+#     its legend, and gains a panel border.
+#   - Bottom panel restores x ticks/labels, drops the title slot, and blanks the
+#     dose labels on y. Blanking is required, not cosmetic: print_fixed_panel_size_multi()
+#     binds the grobs with size = "first", so the strip inherits the density
+#     panel's narrower left margin and long labels such as "20-100_2/day" would
+#     be clipped. Row order is Naive -> Acute -> Low -> High, as in 5a, and the
+#     labelled version remains available in acute_scores_strip.pdf.
+#   - Facing margins are zeroed so the two panels meet without a gap.
+build_acute_combined <- function(res, proj, x_pad = 1.5) {
+
+  eta_all <- c(res$or_scores$eta_score, proj$eta)
+  x_lims  <- c(min(eta_all) - x_pad, max(eta_all) + x_pad)
+
+  fig_latent_top <- build_acute_latent(res, proj, x_pad = x_pad) +
+    scale_x_continuous(limits = x_lims) +
+    labs(x = NULL) +
+    theme(
+      legend.position = "none",
+      axis.text.x  = element_blank(),
+      axis.ticks.x = element_blank(),
+      axis.title.x = element_blank(),
+      axis.line    = element_blank(),
+      axis.title.y = element_text(size = 21, face = "plain"),
+      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+      plot.margin  = margin(5.5, 5.5, 0, 5.5)       # remove bottom gap
+    )
+
+  fig_scores_bottom <- build_acute_strip(res, proj) +
+    scale_x_continuous(limits = x_lims) +
+    labs(x = "Latent Withdrawal Score") +
+    theme(
+      axis.text.y  = element_blank(),
+      axis.text.x  = element_text(color = "black", size = 13),
+      # margin(t = 0) matches the per-model figure's canvas height exactly. There
+      # fig_scores blanks axis.title.x before fig_scores_bottom re-creates it, so
+      # the element has no margin to inherit; 5a sets a title, so without this the
+      # ggplot2 default (t = base_size/4 = 2.75 pt) survives and the page comes
+      # out 0.038 in taller. Drop the margin argument for default spacing.
+      axis.title.x = element_text(size = 21, face = "plain", margin = margin(t = 0)),
+      axis.ticks.x = element_line(),
+      plot.title   = element_blank(),
+      plot.margin  = margin(0, 5.5, 5.5, 5.5)       # remove top gap
+    )
+
+  list(fig_latent_top    = fig_latent_top,
+       fig_scores_bottom = fig_scores_bottom)
+}
+
 
 # ---- Step 6: Project through both models and write outputs ----
 acute_out_base <- paste0(or_base_path, "acute_projection/")
@@ -1183,6 +1224,15 @@ for (m in names(acute_models)) {
                          paste0(out_path, "acute_latent_diagram.pdf"), 4, 1.4)
   print_fixed_panel_size(build_acute_probbars(res, proj, acute_ids),
                          paste0(out_path, "acute_pred_probabilities.pdf"), 4, 2.5)
+
+  # Stacked latent + score panel; same geometry as OR_latent_score_combined.pdf
+  acute_combined <- build_acute_combined(res, proj)
+  print_fixed_panel_size_multi(
+    list(acute_combined$fig_latent_top, acute_combined$fig_scores_bottom),
+    paste0(out_path, "acute_latent_score_combined.pdf"),
+    panel_width   = 5,
+    panel_heights = c(1.4, 1.07)
+  )
 }
 
 
@@ -1330,6 +1380,64 @@ build_nal_probbars <- function(res, proj, mouse_ids) {
           axis.title  = element_text(size = 12, face = "bold"))
 }
 
+# 5d. Combined latent + score figure, laid out like the per-model
+#     OR_latent_score_combined.pdf: density diagram on top, score strip below,
+#     sharing one x-axis. No new analysis -- 5a and 5b are reused and only
+#     restyled, mirroring the fig_latent_top / fig_scores_bottom treatment in
+#     build_or_figures().
+#
+#   - Both panels get identical x limits so they register when stacked. The range
+#     spans training + NAL scores (5b already pads to that range), unlike the
+#     per-model figure which only needs the training scores.
+#   - Top panel drops its x-axis (the strip below carries the shared one), drops
+#     its legend, and gains a panel border.
+#   - Bottom panel restores x ticks/labels, drops the title slot, and blanks the
+#     dose labels on y. Blanking is required, not cosmetic: print_fixed_panel_size_multi()
+#     binds the grobs with size = "first", so the strip inherits the density
+#     panel's narrower left margin and long labels such as "20-100_2/day" would
+#     be clipped. Row order is Naive -> NAL -> Low -> High, as in 5a, and the
+#     labelled version remains available in nal_scores_strip.pdf.
+#   - Facing margins are zeroed so the two panels meet without a gap.
+build_nal_combined <- function(res, proj, x_pad = 1.5) {
+
+  eta_all <- c(res$or_scores$eta_score, proj$eta)
+  x_lims  <- c(min(eta_all) - x_pad, max(eta_all) + x_pad)
+
+  fig_latent_top <- build_nal_latent(res, proj, x_pad = x_pad) +
+    scale_x_continuous(limits = x_lims) +
+    labs(x = NULL) +
+    theme(
+      legend.position = "none",
+      axis.text.x  = element_blank(),
+      axis.ticks.x = element_blank(),
+      axis.title.x = element_blank(),
+      axis.line    = element_blank(),
+      axis.title.y = element_text(size = 21, face = "plain"),
+      panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+      plot.margin  = margin(5.5, 5.5, 0, 5.5)       # remove bottom gap
+    )
+
+  fig_scores_bottom <- build_nal_strip(res, proj) +
+    scale_x_continuous(limits = x_lims) +
+    labs(x = "Latent Withdrawal Score") +
+    theme(
+      axis.text.y  = element_blank(),
+      axis.text.x  = element_text(color = "black", size = 13),
+      # margin(t = 0) matches the per-model figure's canvas height exactly. There
+      # fig_scores blanks axis.title.x before fig_scores_bottom re-creates it, so
+      # the element has no margin to inherit; 5a sets a title, so without this the
+      # ggplot2 default (t = base_size/4 = 2.75 pt) survives and the page comes
+      # out 0.038 in taller. Drop the margin argument for default spacing.
+      axis.title.x = element_text(size = 21, face = "plain", margin = margin(t = 0)),
+      axis.ticks.x = element_line(),
+      plot.title   = element_blank(),
+      plot.margin  = margin(0, 5.5, 5.5, 5.5)       # remove top gap
+    )
+
+  list(fig_latent_top    = fig_latent_top,
+       fig_scores_bottom = fig_scores_bottom)
+}
+
 
 # ---- Step 6: Project through both models and write outputs ----
 nal_out_base <- paste0(or_base_path, "nal_projection/")
@@ -1356,12 +1464,13 @@ for (m in names(nal_models)) {
                          paste0(out_path, "nal_latent_diagram.pdf"), 4, 1.4)
   print_fixed_panel_size(build_nal_probbars(res, proj, nal_ids),
                          paste0(out_path, "nal_pred_probabilities.pdf"), 4, 2.5)
+
+  # Stacked latent + score panel; same geometry as OR_latent_score_combined.pdf
+  nal_combined <- build_nal_combined(res, proj)
+  print_fixed_panel_size_multi(
+    list(nal_combined$fig_latent_top, nal_combined$fig_scores_bottom),
+    paste0(out_path, "nal_latent_score_combined.pdf"),
+    panel_width   = 5,
+    panel_heights = c(1.4, 1.07)
+  )
 }
-
-
-
-
-
-
-
-

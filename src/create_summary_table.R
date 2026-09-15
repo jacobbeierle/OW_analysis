@@ -16,9 +16,10 @@ data.nextflow.raw <- read.csv("OW_final_nextflow_dataset.csv") %>%
 # Label baseline sessions as "Naive" (identified by filename keyword).
 data.nextflow.raw$tx[grep("aseline", data.nextflow.raw$network_filename)] <- "Naive"
 
-# Retain only mice used in the final analysis 
+# Retain only mice used in the final analysis
 data.nextflow <- data.nextflow.raw %>%
   filter(strain != "C3H/HeJ") %>%
+  filter(strain != "SWR/J") %>%
   filter(tx != "NAL") %>%
   filter( (inter_inj == 30 & tx == "Naive") | inter_inj == 120 ) %>%
   filter( tx == "Naive" | tx == "10-50_1/day" | ( (strain == "129S1/SvImJ" | strain =="BALB/cJ" | strain == "C57BL/6J" | strain == "DBA/2J") & tx == "20-100_2/day")) |> 
@@ -32,8 +33,7 @@ data.nextflow <- data.nextflow.raw %>%
     strain == "C57BL/6J" ~ "High",
     strain == "CAST/EiJ" ~ "High",
     strain == "DBA/2J" ~ "High",
-    strain == "NOD/ShiLtJ" ~ "High",
-    strain == "SWR/J" ~ "High"
+    strain == "NOD/ShiLtJ" ~ "High"
   )) %>%
   mutate(JAX_ID = case_when(
     strain == "129S1/SvImJ" ~ "002448",
@@ -43,8 +43,7 @@ data.nextflow <- data.nextflow.raw %>%
     strain == "C57BL/6J" ~ "000664",
     strain == "CAST/EiJ" ~ "000928",
     strain == "DBA/2J" ~ "000671",
-    strain == "NOD/ShiLtJ" ~ "001976",
-    strain == "SWR/J" ~ "000689"
+    strain == "NOD/ShiLtJ" ~ "001976"
   )) %>%
   relocate(activity)
 
