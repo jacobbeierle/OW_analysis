@@ -33,7 +33,7 @@ first_pheno_col_or <- 6   # columns 1-5 are metadata; features start at column 6
 
 # Dose levels and display labels
 dose_levels_or_3dose <- c("Naive", "10-50_1/day", "20-100_2/day")
-dose_labels_or_3dose <- c("Naive" = "Baseline", "10-50_1/day" = "Low", "20-100_2/day" = "High")
+dose_labels_or_3dose <- c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal", "20-100_2/day" = "High")
 
 
 # =============================================================================
@@ -477,15 +477,30 @@ build_or_figures <- function(res) {
   # ---- Figure 2: Feature weights (NULL when all coefficients are zero) ----
   fig_weights <- NULL
   if (nrow(res$or_coef_df) > 0) {
+    # Feature-name text is sized for the printed figure, not the PDF canvas: the
+    # panel is locked to 20 in wide by print_fixed_panel_size() and then scaled
+    # down to fit a page, so the default rel(0.8) axis text lands near-illegible.
+    # The widest model (all_strains, 49 features) leaves ~29 pt of panel per bar,
+    # which the 16 pt rotated labels clear -- adding features would tighten that.
     fig_weights <- ggplot(res$or_coef_df, aes(x = feature, y = coefficient)) +
       geom_bar(stat = "identity", color = "black") +
       theme_classic(base_size = 12) +
       labs(x = "Feature", y = "OR Coefficient") +
-      theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
-            axis.title   = element_text(size = 14))
+      theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5,
+                                       size = 16, color = "black"),
+            axis.text.y = element_text(size = 14, color = "black"),
+            axis.title  = element_text(size = 18))
   }
 
   # ---- Figure 3: k-fold CV confusion matrix (mirrors loocv_multiclass style) ----
+  # "Baseline"/"Withdrawal" are abbreviated to "BL"/"WD" here (confusion-matrix
+  # axes only) so they don't crowd each other in the fixed 3x3 in panel at full
+  # axis text size.
+  conf_labels <- dose_labels
+  conf_labels["Naive"]        <- "BL"
+  conf_labels["10-50_1/day"]  <- "WD"
+  conf_labels["20-100_2/day"] <- "High WD"
+
   fig_conf <- ggplot2::ggplot(res$conf_df_or,
                                ggplot2::aes(x = Actual, y = Predicted, fill = Pct)) +
     ggplot2::geom_tile(color = "white", linewidth = 1.2) +
@@ -504,8 +519,8 @@ build_or_figures <- function(res) {
       axis.text.x     = ggplot2::element_text(size = 16)
     ) +
     ggplot2::coord_equal() +
-    ggplot2::scale_x_discrete(limits = dose_levels,      labels = dose_labels) +
-    ggplot2::scale_y_discrete(limits = rev(dose_levels), labels = dose_labels)
+    ggplot2::scale_x_discrete(limits = dose_levels,      labels = conf_labels) +
+    ggplot2::scale_y_discrete(limits = rev(dose_levels), labels = conf_labels)
 
   # ---- Figure 4: Latent variable / threshold diagram ----
   # x limits locked to x_lims so it aligns with fig_scores when stacked.
@@ -1080,8 +1095,10 @@ build_acute_strip <- function(res, proj) {
 }
 
 # 5b. Latent density + rug: plot_or_latent_diagram() look extended with a 4th
-#     (Acute) logistic density curve and rug, built standalone.
-build_acute_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5) {
+#     (Acute) kernel density curve and rug, built standalone. bw is fixed at the
+#     same 1 as plot_or_latent_diagram() -- change all three together or the
+#     projection panels stop being comparable to the per-model panel.
+build_acute_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5, bw = 1) {
   all_scores <- rbind(
     data.frame(eta_score = res$or_scores$eta_score,
                dose = as.character(res$or_scores$dose)),
@@ -1089,13 +1106,15 @@ build_acute_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5) {
   )
   all_scores$dose <- factor(all_scores$dose, levels = acute_group_levels)
 
-  eta_vec     <- all_scores$eta_score
-  x_seq       <- seq(min(eta_vec) - x_pad, max(eta_vec) + x_pad, length.out = n_pts)
-  group_means <- tapply(all_scores$eta_score, all_scores$dose, mean)
+  eta_vec <- all_scores$eta_score
+  x_lo    <- min(eta_vec) - x_pad
+  x_hi    <- max(eta_vec) + x_pad
+  x_seq   <- seq(x_lo, x_hi, length.out = n_pts)
 
   dens_df <- do.call(rbind, lapply(acute_group_levels, function(grp) {
     data.frame(x    = x_seq,
-               y    = stats::dlogis(x_seq, location = group_means[grp], scale = 1),
+               y    = stats::density(all_scores$eta_score[all_scores$dose == grp],
+                                     bw = bw, from = x_lo, to = x_hi, n = n_pts)$y,
                dose = factor(grp, levels = acute_group_levels))
   }))
   labels <- c(res$dose_labels, "Acute" = "Acute")
@@ -1320,8 +1339,10 @@ build_nal_strip <- function(res, proj) {
 }
 
 # 5b. Latent density + rug: plot_or_latent_diagram() look extended with a 4th
-#     (NAL) logistic density curve and rug, built standalone.
-build_nal_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5) {
+#     (NAL) kernel density curve and rug, built standalone. bw is fixed at the
+#     same 1 as plot_or_latent_diagram() -- change all three together or the
+#     projection panels stop being comparable to the per-model panel.
+build_nal_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5, bw = 1) {
   all_scores <- rbind(
     data.frame(eta_score = res$or_scores$eta_score,
                dose = as.character(res$or_scores$dose)),
@@ -1329,13 +1350,15 @@ build_nal_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5) {
   )
   all_scores$dose <- factor(all_scores$dose, levels = nal_group_levels)
 
-  eta_vec     <- all_scores$eta_score
-  x_seq       <- seq(min(eta_vec) - x_pad, max(eta_vec) + x_pad, length.out = n_pts)
-  group_means <- tapply(all_scores$eta_score, all_scores$dose, mean)
+  eta_vec <- all_scores$eta_score
+  x_lo    <- min(eta_vec) - x_pad
+  x_hi    <- max(eta_vec) + x_pad
+  x_seq   <- seq(x_lo, x_hi, length.out = n_pts)
 
   dens_df <- do.call(rbind, lapply(nal_group_levels, function(grp) {
     data.frame(x    = x_seq,
-               y    = stats::dlogis(x_seq, location = group_means[grp], scale = 1),
+               y    = stats::density(all_scores$eta_score[all_scores$dose == grp],
+                                     bw = bw, from = x_lo, to = x_hi, n = n_pts)$y,
                dose = factor(grp, levels = nal_group_levels))
   }))
   labels <- c(res$dose_labels, "NAL" = "NAL")

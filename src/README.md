@@ -428,9 +428,10 @@ black to white above 0.6).
 - `results/preprint_figures/sPCA_plots/spca_tuning/component_reproducibility/` —
   `<model>_component_repro.pdf` ×13 and two cross-model views:
   `_facet_component_repro.pdf`, `_overlay_component_repro.pdf`
-- `results/preprint_figures/sPLS-DA_plots/` (+ `strain_specific/`, `deltas/`) — comp1×comp2
-  scatters, comp-1 loading bar plots, score and loading tables, `na_filter_report.csv`,
-  `na_filter_reasons.csv`
+- `results/preprint_figures/sPLS-DA_plots/` (+ `strain_specific/`) — comp1×comp2
+  scatters, `<model>_tx_sPLS-DA_<comp>_loadings.pdf` loading panels (one per
+  cross-validated component, 14 in total across the 11 models), score and loading
+  tables, `na_filter_report.csv`, `na_filter_reasons.csv`
 - `results/preprint_figures/sPLS-DA_plots/conf_matrix/` — per-model confusion matrix PDFs
   and k-fold summary CSVs, `compiled_conf_matrix_summary.csv`,
   `cross_group_model_performance.csv`, and the four metric heatmaps (×2 variants)
@@ -842,6 +843,14 @@ Organised into **ten** numbered sections:
 > shrinkage. Matching the preprocessing collapses it to zero. Zero loadings are zeroed in
 > either fit.
 >
+> **SUPERSEDED from here on.** The three paragraphs below describe the pipeline as it
+> was *before* the tuning passes existed, when no `keepX` was supplied. Both fits now
+> take a cross-validated `keepX` from their tuning table (see `keepX_fitted` in
+> `sPLSDA_final_model_parameters.csv`, which is well below `n_feat` for all 11 models),
+> so the loadings genuinely are sparse and the loading panels select on `!= 0` rather
+> than on a magnitude cutoff. The measurement below is retained because its point about
+> magnitudes not being comparable between sparse and non-sparse fits still holds.
+>
 > So the prefix is nominal: these are ordinary PCA and PLS-DA. The only genuine variable
 > selection in the project is the `ordinalNet` lasso (`OW_dose_response.R`) and the NA
 > filter in §4. The `abs(comp1) > 0.05` cutoff in the loading bar plots is a **display**
@@ -1093,10 +1102,28 @@ Back to fitting:
 
 `sPLSDA_by_group()` then:
 
-1. **sPLS-DA** — `mixOmics::splsda(ncomp = 2)` against `contrast_col`.
-2. **Figures** — a comp1×comp2 scatter and a comp-1 loading bar plot filtered to
-   `abs(comp1) > 0.05`. With `splsda_ncomp = 1` the scatter degrades gracefully to a jitter
-   plot on LD1.
+1. **sPLS-DA** — `mixOmics::splsda()` against `contrast_col`, at the `ncomp` and `keepX`
+   read from the tuning table.
+2. **Figures** — a comp1×comp2 scatter, plus one horizontal loading panel per component
+   cross-validation selected (`splsda_choice_ncomp`, *not* the `min_ncomp`-floored
+   `splsda_ncomp`), returned as the named list `figs_splsda_loadings`. Each panel shows
+   the features the sparse fit kept on that component (`loading != 0`, exact — mixOmics
+   soft-thresholds to true zeros), sorted by signed loading and filled from
+   `withdrawal_colors` by **which class has the higher group mean for that feature** —
+   `mixOmics::plotLoadings(contrib = "max")`'s rule, computed here from `prep$X_raw`.
+   Do not fill by `sign(loading)`: a component's orientation is arbitrary and differs
+   between components (withdrawal is on the positive side of comp1 but the negative
+   side of comp2 and comp3 in the all-mouse fit), so sign-based fill mislabelled 28 of
+   that model's 48 selected features. Bar length and fill can legitimately disagree.
+   The matching export heights are returned alongside in
+   `splsda_loading_panel_heights`, bar-count driven and capped at 10 in so a
+   261-feature component does not size a 57-inch page. A non-sparse fit has no zeros to
+   select on and falls back to the old `abs(loading) > 0.05` display filter. With
+   `splsda_ncomp = 1` the scatter degrades gracefully to a jitter plot on LD1.
+3. **Loadings tables** — `df_splsda_loadings` is the full fitted matrix (kept whole so
+   `splsda_param_row()` can cross-check `n_nonzero_loadings` against `keepX_fitted`
+   element-for-element); `df_splsda_loadings_selected` is that matrix trimmed to the
+   cross-validated components, and is what gets written to CSV.
 
 `contrast_col` is required by `sPLSDA_by_group()` (it is the response) but optional on
 `sPCA_by_group()`, where it is carried into `df_spca_scores` as metadata only — the sPCA
@@ -1230,14 +1257,45 @@ skewness and stability diagnostics described above.
 
 #### §9 — Visualization utilities
 
-`plot_or_latent_diagram(res, n_pts = 400, x_pad = 1.5)` draws the CLM's latent axis: one
-density curve per dose group, dashed vertical lines at the estimated thresholds, and a rug
-of individual eta' values.
+`plot_or_latent_diagram(res, n_pts = 400, x_pad = 1.5, bw = 1)` draws the CLM's latent
+axis: one density curve per dose group, dashed vertical lines at the estimated thresholds,
+and a rug of individual eta' values.
 
-The curves are **`dlogis(x, location = group_mean, scale = 1)`** — the latent distribution
-the proportional-odds logit model *assumes*, recentred on each group's observed mean. They
-are not kernel density estimates of the data, so curve width is fixed by the model's logit
-link rather than by the observed spread. The rug shows where the real observations fall.
+The curves are **kernel density estimates of the observed eta' values** —
+`density(eta_grp, bw = 1, from = min(eta') - x_pad, to = max(eta') + x_pad, n = n_pts)`,
+one per dose group, taken from the same vector the rug draws. Every group is evaluated on
+that one shared grid, not on `density()`'s default `min(x) - 3*bw` window, so each curve
+spans the whole panel and matches the `x_lims` the composite's score strip uses. Each
+curve integrates to 1 **over the real line, not over the visible window**, so the areas
+you can see are close to but not exactly equal.
+
+Peak height is therefore informative — a taller curve means a more concentrated group —
+where before every curve peaked at exactly 0.25 by construction. That is also why the
+y-axis top now varies between models.
+
+**The bandwidth is fixed at 1, not data-driven, and this is load-bearing.** The smallest
+dose groups are tiny and tightly clustered, which breaks Silverman's rule: DBA2J
+`10-50_1/day` (n = 4, SD 0.17) gets `bw.nrd0 = 0.054` and a peak of **3.50**, fourteen
+times the y range of the other two curves in its own panel — and at that width the curve
+is drawn narrower than its own 0.9 stroke, so it renders as a bare vertical line. Sharing
+one bandwidth averaged across groups fails the same way (BALBcJ would get 0.168 and *all
+three* curves become needles), and pooling every observation fails in the other direction
+(the pooled IQR straddles the ~30-unit between-group separation, giving `bw ≈ 3.2` and
+three indistinguishable humps). A fixed `bw = 1` keeps every peak in the 0.12-0.40 band
+across all five models, so only the curve's *shape* is data-driven. It also sidesteps
+`bw.nrd0()`'s silent fallback chain, which returns a bandwidth proportional to the group's
+*location* for a zero-variance group, and its hard error on n < 2.
+
+Note the consequence for the small strain models: the KDE's width is `sqrt(var + bw^2)`,
+so for a group with SD well below 1 the kernel dominates and the curve is a single bump
+whose position and scale are right but whose shape is the kernel's, not the data's. The
+rug stays the only per-observation record in those panels. `bw = 1` mirrors the `scale = 1`
+of the logistic curves this replaced but is not width-matched to them — a logistic with
+`scale = 1` has SD `pi/sqrt(3) = 1.81`, so the new curves are narrower and taller. Passing
+`bw = pi/sqrt(3)` would restore the old width exactly.
+
+`build_acute_latent()` and `build_nal_latent()` in `OW_dose_response.R` duplicate this
+bandwidth for their 4-group variants; change all three together.
 
 #### §10 — LaTeX table export
 

@@ -29,19 +29,19 @@ source("src/utils.R")
 
 # Tuning sPCA keepX and ncomp is computationally expensive. If this has been conducted
 # and logged before, it does not need to be re-run. 
-run_spca_tuning <- T
+run_spca_tuning <- F
 
 # Same two-stage split as the sPCA half, and for the same reason: omitting keepX
 # silently gives an ordinary, non-sparse PLS-DA. Tuning is a separate up-front
 # pass whose results are persisted to CSV and read back
-run_splsda_tuning <- T
+run_splsda_tuning <- F
 
 # The cross-group matrix tunes EVERY cell: 282 tune.splsda() runs (92 group-2 +
 # 20 group-3 + 150 group-4 fold tunes + 20 group-4 reference-fit tunes), measured
 # at 55 minutes. Gated for the same reason the tuning passes are -- the heatmap
 # and projection sections both read their CSVs from disk, so figures re-render
 # without rebuilding the matrix.
-run_cross_model_validation <- T
+run_cross_model_validation <- F
 
 
 # --- sPCA sparsity: ncomp and keepX ---------------------------------------------
@@ -675,22 +675,45 @@ sPCA_strain_deltas <- sPCA_by_group(data.nextflow.all_mouse_imputed_completed_de
 save_spca_outputs(sPCA_strain_deltas, "results/preprint_figures/sPCA_plots/deltas/", "all_mice")
 spca_param_rows[["sPCA_strain_deltas"]] <- spca_param_row(sPCA_strain_deltas, "deltas")
 
-# Top 20 PC2 loadings (selected by |loading|, plotted as signed loading).
-# Styled to match fig_splsda_ld1_loadings.
-fig_spca_pc2_loadings <- sPCA_strain_deltas$df_spca_feature_loadings |>
+# PC2 loadings, plotted as signed loading. Every feature the sparse fit KEPT on
+# PC2 and no others -- the bar count is the model's, not a display choice, so it
+# tracks keepX if the tuning moves rather than silently truncating (n = 20 hid
+# features when keepX exceeded 20 and padded with zeros when it did not).
+#
+# `!= 0` is an exact test on purpose: mixOmics soft-thresholds the non-selected
+# loadings to true zeros, it does not shrink them to something small, so there is
+# no tolerance to pick. Do NOT re-derive this count from keepX -- the fit can
+# retain one MORE feature than keepX asked for.
+#
+# Vertical bars, unlike the horizontal sPLS-DA loading panels in
+# sPLSDA_by_group(): this one is the sPCA half and keeps its own style.
+df_spca_pc2_nonzero <- sPCA_strain_deltas$df_spca_feature_loadings |>
   as.data.frame() |>
   tibble::rownames_to_column(var = "Feature") |>
-  dplyr::slice_max(order_by = abs(PC2), n = 20) |>
+  dplyr::filter(PC2 != 0) |>
   dplyr::arrange(dplyr::desc(PC2)) |>
-  dplyr::mutate(Feature = factor(Feature, levels = Feature)) |>
+  dplyr::mutate(Feature = factor(Feature, levels = Feature))
+
+#
+# Feature-name text is sized for the printed figure, not the PDF canvas: the
+# panel is locked to 20 in wide by print_fixed_panel_size() and then scaled down
+# to fit a page, so the default rel(0.8) axis text lands near-illegible. Sizes
+# match the OR feature-weight bars in OW_dose_response.R so the two read alike.
+fig_spca_pc2_loadings <- df_spca_pc2_nonzero |>
   ggplot2::ggplot(ggplot2::aes(x = Feature, y = PC2)) +
   ggplot2::geom_bar(stat = "identity", color = "black") +
   ggplot2::theme_classic(base_size = 12) +
   ggplot2::labs(x = "Feature", y = "Loading") +
-  ggplot2::theme(axis.text.x  = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5),
-                 axis.title.x = ggplot2::element_text(size = 14),
-                 axis.title.y = ggplot2::element_text(size = 14))
-print_fixed_panel_size(fig_spca_pc2_loadings, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC2_top20_loadings.pdf", width = 20)
+  ggplot2::theme(axis.text.x  = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5,
+                                                      size = 16, color = "black"),
+                 axis.text.y  = ggplot2::element_text(size = 14, color = "black"),
+                 axis.title.x = ggplot2::element_text(size = 18),
+                 axis.title.y = ggplot2::element_text(size = 18))
+print_fixed_panel_size(fig_spca_pc2_loadings, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC2_nonzero_loadings.pdf", width = 20)
+# The plotted features, in plotted order -- the figure's source table.
+write.csv(df_spca_pc2_nonzero[, c("Feature", "PC2")],
+          "results/preprint_figures/sPCA_plots/deltas/all_mice_PC2_nonzero_loadings.csv",
+          row.names = FALSE)
 
 # --- Delta values, recoloured by continuous locomotion score (with legend) ----
 # Same model as sPCA_strain_deltas, re-fitted only to recolour. Passing the same
@@ -1091,6 +1114,16 @@ stopifnot(all(splsda_model_names %in% splsda_tuning$model))
 # table reporting only one of the two would be misleading.
 splsda_param_rows <- list()
 
+# ncomp varies by model, so the per-component columns are one cell each rather
+# than a ragged set of comp1/comp2/... columns. They are joined with "|", NOT
+# "/": a slash-joined pair or triple of small integers matches a date on
+# spreadsheet import, so "8/8" opens as 8-Aug and "8/8/32" as 08/08/2032 -- and
+# only for the values that happen to parse, so "13/13" and "261/130" stay text
+# and the corruption reads as a formatting quirk instead of an error. Nothing
+# downstream splits these strings back apart (they are labels), so the separator
+# is free to be one no locale claims as a date part.
+join_per_component <- function(x) paste(x, collapse = "|")
+
 splsda_param_row <- function(res, model_name, min_ncomp = splsda_min_ncomp) {
   keepX <- res$splsda_keepX                    # NULL -> non-sparse fit
   loads <- as.matrix(res$df_splsda_loadings)   # full matrix, n_feat x ncomp
@@ -1107,8 +1140,8 @@ splsda_param_row <- function(res, model_name, min_ncomp = splsda_min_ncomp) {
     # keepX[seq_len(ncomp_cv_selected)], so its keepX_scored is a TRUNCATED
     # vector. For a floored model the two differ in length, legitimately.
     keepX_fitted       = if (is.null(keepX)) NA_character_
-                         else paste(keepX, collapse = "/"),
-    n_nonzero_loadings = paste(colSums(loads != 0), collapse = "/"),
+                         else join_per_component(keepX),
+    n_nonzero_loadings = join_per_component(colSums(loads != 0)),
     tune_status        = res$splsda_tune_status,
     min_ncomp          = as.integer(min_ncomp),
     stringsAsFactors   = FALSE
@@ -1131,10 +1164,15 @@ all_mice_kfold$fig_conf_matrix <- all_mice_kfold$fig_conf_matrix +
 
 #sPLS-DA figures
 print_fixed_panel_size(sPLSDA_all_mice$fig_splsda_scatter, "results/preprint_figures/sPLS-DA_plots/all_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
-print_fixed_panel_size(sPLSDA_all_mice$fig_splsda_ld1_loadings, "results/preprint_figures/sPLS-DA_plots/all_mice_tx_sPLS-DA_comp1_loadings.pdf", width = 20)
+for (comp in names(sPLSDA_all_mice$figs_splsda_loadings)) {
+  print_fixed_panel_size(sPLSDA_all_mice$figs_splsda_loadings[[comp]],
+                         paste0("results/preprint_figures/sPLS-DA_plots/all_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                         width = 3, height = sPLSDA_all_mice$splsda_loading_panel_heights[[comp]])
+}
 #sPLS-DA tables
 write.csv(sPLSDA_all_mice$df_splsda_scores, "results/preprint_figures/sPLS-DA_plots/all_mice_sPLS-DA_values.csv")
-write.csv(sPLSDA_all_mice$df_splsda_loadings, "results/preprint_figures/sPLS-DA_plots/all_mice_sPLS-DA_feature_loadings.csv")
+write.csv(sPLSDA_all_mice$df_splsda_loadings_selected, "results/preprint_figures/sPLS-DA_plots/all_mice_sPLS-DA_feature_loadings.csv")
+
 #Kfold confusion matrix
 print_fixed_panel_size(all_mice_kfold$fig_conf_matrix, "results/preprint_figures/sPLS-DA_plots/conf_matrix/all_mice_sPLS-DA_conf_matrix.pdf", 3, 3)
 write.csv(all_mice_kfold$performance_summary, "results/preprint_figures/sPLS-DA_plots/conf_matrix/all_mice_sPLS-DA_kfold_summary.csv", row.names = FALSE)
@@ -1162,10 +1200,14 @@ for(i in 1:length(unique(strains$strains))){
 
   #sPLS-DA figures
   print_fixed_panel_size(sPLSDA_strain_specific$fig_splsda_scatter, paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_tx_sPLS-DA.pdf"), sPLSDA.width, sPLSDA.height)
-  print_fixed_panel_size(sPLSDA_strain_specific$fig_splsda_ld1_loadings, paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_tx_sPLS-DA_comp1_loadings.pdf"), width = 20)
+  for (comp in names(sPLSDA_strain_specific$figs_splsda_loadings)) {
+    print_fixed_panel_size(sPLSDA_strain_specific$figs_splsda_loadings[[comp]],
+                           paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                           width = 3, height = sPLSDA_strain_specific$splsda_loading_panel_heights[[comp]])
+  }
   #sPLS-DA tables
   write.csv(sPLSDA_strain_specific$df_splsda_scores, paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_sPLS-DA_values.csv"))
-  write.csv(sPLSDA_strain_specific$df_splsda_loadings,  paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_sPLS-DA_feature_loadings.csv"))
+  write.csv(sPLSDA_strain_specific$df_splsda_loadings_selected,  paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_sPLS-DA_feature_loadings.csv"))
   #Kfold confusion matrix
   print_fixed_panel_size(strain_specific_kfold$fig_conf_matrix, paste0("results/preprint_figures/sPLS-DA_plots/conf_matrix/", clean_strain,"_sPLS-DA_conf_matrix.pdf"), 3, 3)
   write.csv(strain_specific_kfold$performance_summary, paste0("results/preprint_figures/sPLS-DA_plots/conf_matrix/", clean_strain,"_sPLS-DA_kfold_summary.csv"), row.names = FALSE)
@@ -1190,10 +1232,14 @@ high_activity_kfold$fig_conf_matrix <- high_activity_kfold$fig_conf_matrix +
 
 #sPLS-DA figures
 print_fixed_panel_size(sPLSDA_high_activity_mice$fig_splsda_scatter, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
-print_fixed_panel_size(sPLSDA_high_activity_mice$fig_splsda_ld1_loadings, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_tx_sPLS-DA_LD1_loadings.pdf", width = 20)
+for (comp in names(sPLSDA_high_activity_mice$figs_splsda_loadings)) {
+  print_fixed_panel_size(sPLSDA_high_activity_mice$figs_splsda_loadings[[comp]],
+                         paste0("results/preprint_figures/sPLS-DA_plots/high_activity_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                         width = 3, height = sPLSDA_high_activity_mice$splsda_loading_panel_heights[[comp]])
+}
 #sPLS-DA tables
 write.csv(sPLSDA_high_activity_mice$df_splsda_scores, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_LD_values.csv")
-write.csv(sPLSDA_high_activity_mice$df_splsda_loadings, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_LD_feature_loadings.csv")
+write.csv(sPLSDA_high_activity_mice$df_splsda_loadings_selected, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_LD_feature_loadings.csv")
 #Kfold confusion matrix
 print_fixed_panel_size(high_activity_kfold$fig_conf_matrix, "results/preprint_figures/sPLS-DA_plots/conf_matrix/high_activity_sPLS-DA_conf_matrix.pdf", 3, 3)
 write.csv(high_activity_kfold$performance_summary, "results/preprint_figures/sPLS-DA_plots/conf_matrix/high_activity_sPLS-DA_kfold_summary.csv", row.names = FALSE)
@@ -1216,10 +1262,14 @@ low_activity_kfold$fig_conf_matrix <- low_activity_kfold$fig_conf_matrix +
 
 #sPLSDA figures
 print_fixed_panel_size(sPLSDA_low_activity_mice$fig_splsda_scatter, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
-print_fixed_panel_size(sPLSDA_low_activity_mice$fig_splsda_ld1_loadings, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_tx_sPLS-DA_LD1_loadings.pdf", width = 20)
+for (comp in names(sPLSDA_low_activity_mice$figs_splsda_loadings)) {
+  print_fixed_panel_size(sPLSDA_low_activity_mice$figs_splsda_loadings[[comp]],
+                         paste0("results/preprint_figures/sPLS-DA_plots/low_activity_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                         width = 3, height = sPLSDA_low_activity_mice$splsda_loading_panel_heights[[comp]])
+}
 #sPLSDA tables
 write.csv(sPLSDA_low_activity_mice$df_splsda_scores, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_LD_values.csv")
-write.csv(sPLSDA_low_activity_mice$df_splsda_loadings, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_LD_feature_loadings.csv")
+write.csv(sPLSDA_low_activity_mice$df_splsda_loadings_selected, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_LD_feature_loadings.csv")
 #Kfold confusion matrix
 print_fixed_panel_size(low_activity_kfold$fig_conf_matrix, "results/preprint_figures/sPLS-DA_plots/conf_matrix/low_activity_sPLS-DA_conf_matrix.pdf", 3, 3)
 write.csv(low_activity_kfold$performance_summary, "results/preprint_figures/sPLS-DA_plots/conf_matrix/low_activity_sPLS-DA_kfold_summary.csv", row.names = FALSE)

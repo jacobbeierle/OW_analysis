@@ -2584,12 +2584,25 @@ splsda_spec <- function(splsda_tuning, model_name, min_ncomp = 2L,
 #' @param sPLSDA_shape_values Named shape vector, or NULL.
 #' @param include_legend Logical. Whether to include legends. Default FALSE.
 #'
-#' @return A named list of 11 elements: \code{splsda_ncomp},
+#' @return A named list of 13 elements: \code{splsda_ncomp},
 #'   \code{fig_splsda_scatter}, \code{df_splsda_scores},
-#'   \code{fig_splsda_ld1_loadings}, \code{df_splsda_loadings},
+#'   \code{figs_splsda_loadings}, \code{splsda_loading_panel_heights},
+#'   \code{df_splsda_loadings}, \code{df_splsda_loadings_selected},
 #'   \code{model_sPLSDA}, \code{X_raw}, \code{splsda_keepX},
 #'   \code{splsda_tune_status}, \code{splsda_ncomp_source} and
 #'   \code{splsda_choice_ncomp}. Tuning provenance lives in the tuning table.
+#'
+#'   \code{figs_splsda_loadings} holds one feature-loading panel per component
+#'   cross-validation selected (named \code{comp1}..\code{compN}), and
+#'   \code{splsda_loading_panel_heights} the inch height each should be
+#'   exported at -- bar count driven, capped so a 261-feature component does
+#'   not size a 57-inch page. Both are keyed by \code{splsda_choice_ncomp}, not
+#'   \code{splsda_ncomp}, so a floored model reports one panel rather than two.
+#'
+#'   \code{df_splsda_loadings} is the full fitted matrix; only
+#'   \code{df_splsda_loadings_selected} is trimmed to the CV-selected
+#'   components. Report from the latter, compute fit diagnostics from the
+#'   former.
 #'
 #'   The last two exist for \code{\link{kfold_splsda}}, which takes this whole
 #'   list rather than just \code{model_sPLSDA}: \code{X_raw} is the unscaled
@@ -2772,21 +2785,117 @@ sPLSDA_by_group <- function(df,
     fig_splsda_scatter <- p
   }
 
-  # LD1 feature loadings (filtered to |loading| > 0.05)
-  splsda_loadings <- splsda_model$loadings[[1]] |>
-    as.data.frame() |>
-    tibble::rownames_to_column(var = "Feature") |>
-    dplyr::filter(abs(comp1) > 0.05) |>
-    dplyr::mutate(Feature = factor(Feature, levels = Feature))
+  # ---------------------------------------------------------------------------
+  # 2b. One feature-loading panel per component CROSS-VALIDATION selected
+  # ---------------------------------------------------------------------------
+  # Not one per FITTED component: splsda_ncomp is floored to >= 2 so the
+  # comp1 x comp2 scatter can be drawn, and a component the model does not use
+  # should not be reported. For the 9 floored models that difference is the
+  # whole point -- they get one panel, not two.
+  #
+  # NA choice_ncomp (the skipped_small_n path, which also fits non-sparse) falls
+  # back to the fitted count, the same fallback kfold_splsda() makes.
+  n_report <- if (is.na(splsda_choice_ncomp)) splsda_ncomp else splsda_choice_ncomp
 
-  fig_splsda_ld1_loadings <- splsda_loadings |>
-    ggplot2::ggplot(ggplot2::aes(x = Feature, y = comp1)) +
-    ggplot2::geom_bar(stat = "identity", color = "black") +
-    ggplot2::theme_classic(base_size = 12) +
-    ggplot2::labs(x = "Feature", y = "Loading") +
-    ggplot2::theme(axis.text.x  = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5),
-                   axis.title.x = ggplot2::element_text(size = 14),
-                   axis.title.y = ggplot2::element_text(size = 14))
+  # Which class actually has the higher mean for each feature. This is what the
+  # bar colour reports, and it CANNOT be read off the sign of the loading.
+  #
+  # A loading's sign is relative to its component's orientation, and that
+  # orientation is arbitrary -- mixOmics may flip a component end for end
+  # without changing the model. It differs BETWEEN components of the same fit:
+  # in the all-mouse model the withdrawal class sits on the POSITIVE side of
+  # comp1 (mean score +1.56 vs -1.24) but on the NEGATIVE side of comp2
+  # (-1.07 vs +0.85) and comp3 (-1.20 vs +0.95). Colouring by sign alone
+  # therefore labelled comp1 correctly and inverted comp2 and comp3 outright.
+  #
+  # Flipping per component is not enough either: 4 of the 32 features on comp3
+  # have a marginal group difference that runs OPPOSITE to their contribution
+  # to the discriminant (a feature can help separate the classes while being,
+  # on its own, higher in the other one). Only the group means answer the
+  # question the legend actually asks. This is
+  # mixOmics::plotLoadings(contrib = "max", method = "mean").
+  #
+  # Computed on X_raw, but z-scoring would give the same answer: it is a
+  # per-feature affine transform with a positive scale, so it cannot reorder
+  # two class means.
+  splsda_class_levels <- levels(treatment_labels)
+  splsda_class_means  <- matrix(
+    NA_real_, nrow = ncol(prep$X_raw), ncol = length(splsda_class_levels),
+    dimnames = list(colnames(prep$X_raw), splsda_class_levels)
+  )
+  for (lv in splsda_class_levels) {
+    splsda_class_means[, lv] <-
+      colMeans(prep$X_raw[treatment_labels == lv, , drop = FALSE], na.rm = TRUE)
+  }
+  splsda_higher_in <- splsda_class_levels[max.col(splsda_class_means, ties.method = "first")]
+  names(splsda_higher_in) <- rownames(splsda_class_means)
+
+  figs_splsda_loadings         <- list()
+  splsda_loading_panel_heights <- numeric(0)
+
+  for (comp in paste0("comp", seq_len(n_report))) {
+    # `!= 0` is an exact test on purpose: mixOmics soft-thresholds the
+    # non-selected loadings to true zeros, it does not shrink them to something
+    # small, so there is no tolerance to pick. The bar count is then the
+    # model's own sparsity rather than a display choice. Do NOT re-derive it
+    # from keepX -- a fit can retain one MORE feature than keepX asked for.
+    #
+    # A non-sparse fit has no zeros to filter on, so plotting its non-zeros
+    # would plot every feature. That path keeps the old |loading| > 0.05
+    # DISPLAY filter instead.
+    comp_loadings <- splsda_model$loadings[[1]][, comp]
+    keep <- if (is.null(splsda_keepX)) abs(comp_loadings) > 0.05 else comp_loadings != 0
+
+    df <- splsda_model$loadings[[1]][keep, , drop = FALSE] |>
+      as.data.frame() |>
+      tibble::rownames_to_column(var = "Feature") |>
+      # Ascending, because ggplot draws the FIRST factor level at the bottom of
+      # a discrete y axis -- this is what puts the largest positive loading on
+      # top.
+      dplyr::arrange(.data[[comp]]) |>
+      dplyr::mutate(Feature   = factor(Feature, levels = Feature),
+                    # Looked up per feature, NOT derived from sign(.data[[comp]]).
+                    # See the class-mean block above for why the sign cannot
+                    # answer this.
+                    Direction = factor(splsda_higher_in[as.character(Feature)],
+                                       levels = splsda_class_levels))
+
+    # Height tracks the bar count so bar thickness is constant across panels,
+    # but is capped: keepX reaches 261 features on C57BL6J comp1, which at a
+    # constant 0.22in per bar would size a 57-inch page. Floored so that an
+    # 8-bar panel is not a sliver.
+    panel_height <- min(max(0.22 * nrow(df), 1), 10)
+    # Label size follows the space each bar actually gets, so a capped panel
+    # crowds instead of overprinting. Dense panels stay dense -- 261 selected
+    # features is a tuning result, not something the figure can fix.
+    label_size   <- min(8, 72 * panel_height / max(nrow(df), 1) * 0.8)
+
+    # Horizontal, unlike the vertical comp1 panel this replaces: feature names
+    # run past 50 characters, which rotated x-axis labels cannot carry.
+    #
+    # Bar LENGTH is the signed loading (the model's quantity); bar COLOUR is the
+    # class with the higher group mean (the data's). Those two can disagree, and
+    # where they do the disagreement is real: such a feature helps separate the
+    # classes while being, on its own, higher in the other one. Do not "fix" it
+    # by deriving the colour from the sign -- that is the bug this replaced.
+    figs_splsda_loadings[[comp]] <- df |>
+      ggplot2::ggplot(ggplot2::aes(x = .data[[comp]], y = Feature, fill = Direction)) +
+      ggplot2::geom_col(color = "black", linewidth = 0.2) +
+      ggplot2::geom_vline(xintercept = 0, linewidth = 0.3) +
+      # Unused levels are dropped, not kept with drop = FALSE: a component whose
+      # selected features are all higher in the same class would otherwise carry
+      # a legend key labelling nothing drawn.
+      ggplot2::scale_fill_manual(values = withdrawal_colors,
+                                 labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"),
+                                 name   = "Higher in") +
+      ggplot2::theme_classic(base_size = 12) +
+      ggplot2::labs(x = "Loading", y = "Feature") +
+      ggplot2::theme(axis.text.y  = ggplot2::element_text(size = label_size),
+                     axis.title.x = ggplot2::element_text(size = 14),
+                     axis.title.y = ggplot2::element_text(size = 14))
+
+    splsda_loading_panel_heights[[comp]] <- panel_height
+  }
 
   # ---------------------------------------------------------------------------
   # 3. Assemble and return outputs
@@ -2795,8 +2904,22 @@ sPLSDA_by_group <- function(df,
     splsda_ncomp            = splsda_ncomp,
     fig_splsda_scatter      = fig_splsda_scatter,
     df_splsda_scores        = splsda_scores,
-    fig_splsda_ld1_loadings = fig_splsda_ld1_loadings,
+    # One panel per CV-selected component, named comp1..compN, plus the panel
+    # height each one should be exported at. The heights are returned rather
+    # than recomputed by every caller so the cap rule lives in one place.
+    figs_splsda_loadings         = figs_splsda_loadings,
+    splsda_loading_panel_heights = splsda_loading_panel_heights,
+    # The FULL fitted matrix, n_feat x splsda_ncomp. Deliberately not narrowed:
+    # splsda_param_row() derives n_feat and the per-component n_nonzero_loadings
+    # from it, and n_nonzero_loadings is meant to be checkable against
+    # keepX_fitted element-for-element. Narrowing this would turn "261|130" into
+    # "261" while keepX_fitted stayed two-wide, breaking that check on exactly
+    # the floored models.
     df_splsda_loadings      = splsda_model$loadings[[1]],
+    # The same matrix trimmed to the components CV selected -- what gets
+    # reported to CSV, so the table never carries a component the model does
+    # not use.
+    df_splsda_loadings_selected = splsda_model$loadings[[1]][, seq_len(n_report), drop = FALSE],
     model_sPLSDA            = splsda_model,
     # The unscaled feature matrix, row- and column-aligned with model_sPLSDA$X.
     # kfold_splsda() rescales from it per training fold.
@@ -4750,27 +4873,41 @@ bootstrap_rps_skill <- function(rps_obs, null_rps_obs, B = 10000L,
 
 #' Plot Latent Variable Distribution with Threshold Cutpoints
 #'
-#' For a proportional-odds CLM with logit link, draws one logistic density
-#' curve per dose group (centred at the group-mean eta), vertical dashed lines
-#' at each estimated threshold, and a rug of individual observed eta values
-#' coloured by group.
+#' For a proportional-odds CLM with logit link, draws one kernel density curve
+#' per dose group — estimated from that group's observed eta values, not from
+#' the distribution the model assumes — vertical dashed lines at each estimated
+#' threshold, and a rug of individual observed eta values coloured by group.
 #'
 #' @param res Named list returned by \code{run_or_pipeline()}. Must contain:
 #'   \code{or_scores}, \code{eta_scores}, \code{thresholds},
 #'   \code{dose_levels}, \code{dose_labels}, \code{color_palette}.
-#' @param n_pts Integer. Number of points used to draw each density curve.
-#'   Default 400.
+#' @param n_pts Integer. Number of points used to draw each density curve; also
+#'   \code{stats::density()}'s \code{n}. Default 400.
 #' @param x_pad Numeric. Padding (in linear-predictor units) added to each
-#'   side of the observed eta range. Default 1.5.
+#'   side of the observed eta range. Sets the shared evaluation window passed to
+#'   \code{stats::density()} as \code{from}/\code{to}. Default 1.5.
+#' @param bw Numeric. Kernel bandwidth, in linear-predictor units. Fixed rather
+#'   than data-driven on purpose — see the note below. Default 1.
 #'
 #' @return A \code{ggplot2} object.
 #'
-#' @importFrom stats dlogis
+#' @section Bandwidth:
+#' \code{bw} is a fixed number, never \code{"nrd0"}. The smallest dose groups
+#' hold 4-6 mice and are tightly clustered, so Silverman's rule collapses:
+#' DBA2J \code{10-50_1/day} (n = 4, SD 0.17) gets \code{bw.nrd0 = 0.054} and a
+#' peak of 3.50 — fourteen times the y range of the other curves, and drawn
+#' narrower than its own 0.9 stroke. A fixed bandwidth keeps every peak in the
+#' 0.12-0.40 band across all models, so only the curve's \emph{shape} is
+#' data-driven. Passing \code{bw} as a number also bypasses bandwidth selection
+#' entirely, so \code{stats::density()} never hits its "need at least 2 points"
+#' guard on a small group.
+#'
+#' @importFrom stats density
 #' @importFrom ggplot2 ggplot aes geom_line geom_vline annotate geom_rug
 #'   scale_color_manual labs theme_classic theme element_text
 #'
 #' @export
-plot_or_latent_diagram <- function(res, n_pts = 400L, x_pad = 1.5) {
+plot_or_latent_diagram <- function(res, n_pts = 400L, x_pad = 1.5, bw = 1) {
 
   dose_levels <- res$dose_levels
   dose_labels <- res$dose_labels
@@ -4779,14 +4916,20 @@ plot_or_latent_diagram <- function(res, n_pts = 400L, x_pad = 1.5) {
   or_scores   <- res$or_scores
   pal         <- res$color_palette
 
-  x_seq <- seq(min(eta_vec) - x_pad, max(eta_vec) + x_pad, length.out = n_pts)
+  x_lo  <- min(eta_vec) - x_pad
+  x_hi  <- max(eta_vec) + x_pad
+  x_seq <- seq(x_lo, x_hi, length.out = n_pts)
 
-  group_means <- tapply(or_scores$eta_score, or_scores$dose, mean)
-
+  # Every group is evaluated on the one shared grid x_seq (via from/to/n), so
+  # each curve spans the whole padded panel instead of stopping at its own
+  # support -- density()'s default window is min(x) - 3*bw to max(x) + 3*bw,
+  # which would end the curves mid-panel. Scores come from or_scores$eta_score,
+  # the same vector geom_rug() draws below, so curve and rug cannot drift.
   dens_df <- do.call(rbind, lapply(dose_levels, function(grp) {
     data.frame(
       x    = x_seq,
-      y    = stats::dlogis(x_seq, location = group_means[grp], scale = 1),
+      y    = stats::density(or_scores$eta_score[or_scores$dose == grp],
+                            bw = bw, from = x_lo, to = x_hi, n = n_pts)$y,
       dose = factor(grp, levels = dose_levels)
     )
   }))
@@ -4823,7 +4966,9 @@ plot_or_latent_diagram <- function(res, n_pts = 400L, x_pad = 1.5) {
 # Turns a finished summary/statistics data frame into a booktabs table written
 # to a .txt file, ready to paste into the manuscript. The generated preamble
 # requires \usepackage{booktabs} and \usepackage[table]{xcolor}; passing
-# resizebox = TRUE additionally requires \usepackage{graphicx}.
+# resizebox = TRUE additionally requires \usepackage{graphicx},
+# longtable = TRUE requires \usepackage{longtable}, and landscape = TRUE
+# requires \usepackage{pdflscape}.
 # =============================================================================
 
 #' Escape LaTeX Special Characters
@@ -4925,10 +5070,19 @@ latex_round <- function(x, digits = 1, trim_zeros = TRUE) {
 #'   trailing summary block and gain a second \code{\\midrule} above them.
 #' @param resizebox Logical. Wrap the tabular in
 #'   \code{\\resizebox{\\textwidth}{!}{...}} so wide tables shrink to the text
-#'   block. Default FALSE.
+#'   block. Default FALSE. Cannot be combined with \code{longtable}.
 #' @param align Column specification string, e.g. \code{"lcccc"}. Default NULL
 #'   centres every column.
 #' @param na_text String substituted for \code{NA} cells. Default "NA".
+#' @param longtable Logical. Emit a \code{longtable} instead of a
+#'   \code{table}+\code{tabular} float, so a table longer than a page breaks
+#'   across pages with its header repeated. Default FALSE.
+#' @param font_size String naming a LaTeX size macro without the backslash,
+#'   e.g. \code{"scriptsize"}; the table is wrapped in a group that applies it.
+#'   Default NULL leaves the surrounding size alone.
+#' @param landscape Logical. Wrap the table in \code{\\begin{landscape}} so a
+#'   table too wide for the text block gets the long side of the page. Default
+#'   FALSE; TRUE requires \code{\\usepackage{pdflscape}}.
 #'
 #' @return Character vector of LaTeX lines.
 #'
@@ -4941,7 +5095,18 @@ df_to_latex <- function(df,
                         row_labels    = NULL,
                         resizebox     = FALSE,
                         align         = NULL,
-                        na_text       = "NA") {
+                        na_text       = "NA",
+                        longtable     = FALSE,
+                        font_size     = NULL,
+                        landscape     = FALSE) {
+  # \resizebox takes a box, and a longtable is not one -- it is a sequence of
+  # page-breakable rows. Wrapping one in the other does not shrink the table, it
+  # fails to compile. Shrink a longtable with font_size instead.
+  if (longtable && resizebox) {
+    stop("resizebox = TRUE cannot be combined with longtable = TRUE; ",
+         "use font_size to shrink a longtable")
+  }
+
   df  <- as.data.frame(df)
   nms <- names(df)
 
@@ -4980,29 +5145,71 @@ df_to_latex <- function(df,
     body <- append(body, "\\midrule", after = extra_rule - 1L)
   }
 
-  tabular <- c(
-    paste0("\\begin{tabular}{",
-           if (is.null(align)) strrep("c", ncol(df)) else align, "}"),
-    "\\toprule",
-    paste(paste(header, collapse = " & "), "\\\\"),
-    "\\midrule",
-    body,
-    "\\bottomrule",
-    if (resizebox) "\\end{tabular}%" else "\\end{tabular}"
-  )
-  if (resizebox) {
-    tabular <- c("\\resizebox{\\textwidth}{!}{%", tabular, "}")
+  colspec    <- if (is.null(align)) strrep("c", ncol(df)) else align
+  header_row <- paste(paste(header, collapse = " & "), "\\\\")
+
+  out <- if (longtable) {
+    # A longtable is not a float, so there is no \begin{table}[htbp] and no
+    # \centering -- putting one inside a float is exactly what stops it breaking
+    # across pages. The caption lives inside the environment instead, and the
+    # header block is repeated: \endfirsthead for page one, \endhead for every
+    # page after it. \caption[]{} on the repeat keeps the continuation out of
+    # the list of tables.
+    head_block <- c("\\toprule", header_row, "\\midrule")
+    c(
+      "\\rowcolors{2}{gray!15}{white}",
+      paste0("\\begin{longtable}{", colspec, "}"),
+      paste0("\\caption{", caption, "}\\label{", label, "}\\\\"),
+      head_block,
+      "\\endfirsthead",
+      paste0("\\caption[]{", caption, " (continued)}\\\\"),
+      head_block,
+      "\\endhead",
+      "\\midrule",
+      paste0("\\multicolumn{", ncol(df),
+             "}{r}{\\emph{Continued on next page}}\\\\"),
+      "\\endfoot",
+      "\\bottomrule",
+      "\\endlastfoot",
+      body,
+      "\\end{longtable}"
+    )
+  } else {
+    tabular <- c(
+      paste0("\\begin{tabular}{", colspec, "}"),
+      "\\toprule",
+      header_row,
+      "\\midrule",
+      body,
+      "\\bottomrule",
+      if (resizebox) "\\end{tabular}%" else "\\end{tabular}"
+    )
+    if (resizebox) {
+      tabular <- c("\\resizebox{\\textwidth}{!}{%", tabular, "}")
+    }
+
+    c(
+      "\\begin{table}[htbp]",
+      "\\centering",
+      "\\rowcolors{2}{gray!15}{white}",
+      tabular,
+      paste0("\\caption{", caption, "}"),
+      paste0("\\label{", label, "}"),
+      "\\end{table}"
+    )
   }
 
-  c(
-    "\\begin{table}[htbp]",
-    "\\centering",
-    "\\rowcolors{2}{gray!15}{white}",
-    tabular,
-    paste0("\\caption{", caption, "}"),
-    paste0("\\label{", label, "}"),
-    "\\end{table}"
-  )
+  # Grouped rather than a bare \scriptsize so the size change cannot leak into
+  # the text following the pasted block.
+  if (!is.null(font_size)) {
+    out <- c(paste0("\\begingroup\\", font_size), out, "\\endgroup")
+  }
+  # Outside the size group, since landscape starts a new page and the size
+  # should apply to the table rather than to the page break.
+  if (landscape) {
+    out <- c("\\begin{landscape}", out, "\\end{landscape}")
+  }
+  out
 }
 
 #' Write a LaTeX Table to a Text File
