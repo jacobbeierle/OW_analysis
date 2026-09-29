@@ -30,7 +30,7 @@ All set in the Setup block at the top of the script:
 
 | Object | Value | What it controls |
 |---|---|---|
-| `na.max.pct.missing` | `25` | Passed by name to `filter_na_summary(perc_missing = )`. Branch 1 of the retention cascade below. (`OW_dose_response.R` uses a looser `50`.) |
+| `na.max.pct.missing` | `25` | Passed by name to `filter_na_summary(perc_missing = )`. Branch 1 of the retention cascade below. Set once in `utils.R` and shared by every script that sources it, including `OW_dose_response.R` — neither script overrides it locally. |
 | `na.min.observations` | `3` | Passed by name to `filter_na_summary(min_n_not_na = )`. Branch 2 of the cascade. |
 | `sPCA_var_goal` | `0.90` | Cumulative-variance target handed to `tune_spca_model(var_threshold = )`; sets **K_max**, the deepest component the tuning search goes to. |
 | `run_spca_tuning` | `FALSE` | `TRUE` re-runs the multi-hour sPCA tuning pass. Leave `FALSE` to fit and plot from the saved table. |
@@ -51,7 +51,7 @@ Thresholds and choices that are **hard-coded inline** rather than exposed at the
   class). `k_folds = 10` is a *request*: the effective `k` is capped at the number of
   mice carrying the rarer treatment group, which bites on four models (BALB/cJ 5,
   CAST/EiJ 9, DBA/2J 4, NOD/ShiLtJ 4). `ncomp = NULL` means "score at the
-  tuned `choice_ncomp`", which is 1 for [TODO: recount] of the eleven models. Exception-1 cells of
+  tuned `choice_ncomp`", which is 1 for 9 of the eleven models. Exception-1 cells of
   the cross-group matrix use `assign_folds_by_group()` and `k_folds = 10L` unchanged.
 - **Figure sizes** — confusion matrices print at 3 × 3 in, loading bar plots at
   `width = 20` in, heatmaps at 5.9 × 5 in page size / 8 mm cells.
@@ -66,7 +66,8 @@ Thresholds and choices that are **hard-coded inline** rather than exposed at the
 2. `filter(tx == "Naive" | tx == "10-50_1/day")` — drops the acute and high-chronic arms.
 3. `filter((inter_inj == 30 & tx == "Naive") | inter_inj == 120)` — keeps Naive
    recordings at the 30-min inter-injection interval and all 120-min recordings.
-4. `filter(strain != "C3H/HeJ")` — leaves the 9 strains carried through the paper.
+4. `filter(strain != "C3H/HeJ")` — leaves the 8 strains carried through the paper (SWR/J
+   is dropped by the next line).
 5. Drops the per-bin columns `x0:x149` and the columns `ll`, `inter_inj`, `file_name`,
    `pen_id`, `cohort`.
 
@@ -230,7 +231,7 @@ function only returns a comp-1 loading figure).
 
 #### 5. NA-filtering retention report
 
-Recomputes, for each analysis group (All, High, Low, and each of the 9 strains), which
+Recomputes, for each analysis group (All, High, Low, and each of the 8 strains), which
 features the NA filter would remove when that group is examined alone, via a local
 `na_removed()` helper wrapping `make_na_summary()` + `filter_na_summary()`. The `All`
 group is the most restrictive, since a failure in any single strain × `tx` cell removes
@@ -246,14 +247,14 @@ the feature cohort-wide. Two files are written:
 
 #### 6. Cross-group model performance matrix
 
-A 12 × 12 matrix (All, High, Low + 9 strains) of "how well does the model trained on
+An 11 × 11 matrix (All, High, Low + 8 strains) of "how well does the model trained on
 group A classify group B". Built by a set of **script-local helper functions** defined in
 this file, not in `utils.R`:
 
 | Helper | Role |
 |---|---|
 | `get_group_data()` / `model_strains()` | Resolve a group name to its rows / its constituent strains. |
-| `comparison_group()` | Classifies a cell as group 1/2/3/4 by strain-set containment. Reproduces `CROSS_MODEL_MAP.csv` 144/144 (asserted by `verify_cross_model.R`). Replaced `is_exception1()`. |
+| `comparison_group()` | Classifies a cell as group 1/2/3/4 by strain-set containment. Reproduces `CROSS_MODEL_MAP.csv` 121/121 (asserted by `verify_cross_model.R`). Replaced `is_exception1()`. |
 | `cell_frames()` | Builds one cell's train/test frames on the model ∩ test feature set. `drop_model_mice = TRUE` is the group-3 de-overlap; a no-op for group 2. |
 | `cell_key()` / `tune_cell()` | Per-cell tuning. `cell_key()` makes a composite key (`High__C57BL6J`, `All__High__f03`) that goes in the `model` column of `tune_splsda_model()$df_summary`, which `splsda_spec()` then consumes unchanged. `tune_cell()` returns `NULL` when the rarest class is < 3, which is how a cell becomes `NA`. |
 | `fit_group_model()` | Fits the cell's **sparse** sPLS-DA from its own tuning rows and returns the **whole fit object** — callers need `splsda_choice_ncomp` to know which component to score at. |
@@ -270,7 +271,7 @@ zero-variance drop inside `prep_model_matrix()`.
 
 **Four comparison groups.** `CROSS_MODEL_MAP.csv` in the repo root is the specification;
 `comparison_group()` reproduces it exactly and `src/verify_cross_model.R` asserts that
-(144/144, census 12/92/20/20). Groups 3 and 4 are exact transposes, hence equal counts.
+(121/121, census 11/74/18/18). Groups 3 and 4 are exact transposes, hence equal counts.
 Every group fits a **sparse, per-cell-tuned** model; the group determines only how the
 test set is made leakage-free.
 
@@ -278,14 +279,14 @@ test set is made leakage-free.
   metrics from `compiled_conf_matrix_summary.csv` (built in the preceding section by
   globbing every `*_sPLS-DA_kfold_summary.csv`). No refit, no projection figure. Uses the
   model group's **own full feature set**, so its stored tuning row is directly valid.
-- **Group 2 — disjoint** (92 cells). No shared mice; train on the model group, project
+- **Group 2 — disjoint** (74 cells). No shared mice; train on the model group, project
   the test group.
-- **Group 3 — model ⊂ test** (20 cells). The model's own mice sit inside the test set, so
+- **Group 3 — model ⊂ test** (18 cells). The model's own mice sit inside the test set, so
   `cell_frames(drop_model_mice = TRUE)` removes them before projecting — without that,
   the model would be scored on its own training animals. Consequence when reading a tile:
   it tests on fewer mice than its column label implies, so `High × All` is really *High
   tested on Low mice* and returns the identical number to `High × Low`.
-- **Group 4 — test ⊂ model** (20 cells). `fit_pair_model_kfold()` withholds *only the
+- **Group 4 — test ⊂ model** (18 cells). `fit_pair_model_kfold()` withholds *only the
   test-group mice*, so all other mice always stay in training and the model remains
   representative of the aggregate. Each fold is **re-tuned as well as refit**, and
   predictions are pooled across folds into one confusion matrix so every test observation
@@ -299,9 +300,11 @@ while groups 2–4 use the model ∩ test intersection, so diagonal-vs-off-diago
 differences partly reflect feature availability, not only generalization. Unavoidable — a
 model cannot be tested on features the test group lacks.
 
-**Cost and gating.** The matrix now runs 282 `tune.splsda()` calls (92 group-2 + 20 group-3 +
-150 group-4 fold tunes + 20 group-4 reference-fit tunes), measured at 55 minutes, so it is
-gated behind `run_cross_model_validation` (default `FALSE`) like the tuning passes. The gated pass writes **two** CSVs — the metrics
+**Cost and gating.** The matrix now runs 200 `tune.splsda()` calls (74 group-2 + 18 group-3 +
+90 group-4 fold tunes + 18 group-4 reference-fit tunes; each group-4 cell caps at 5 folds
+here), previously measured at 55 minutes against the larger 12-group census (144 cells,
+282 calls) — not yet re-timed against the current 11-group one, but expect a
+roughly proportional drop. It is gated behind `run_cross_model_validation` (default `FALSE`) like the tuning passes. The gated pass writes **two** CSVs — the metrics
 (`cross_group_model_performance.csv`) and every plotted coordinate
 (`cross_model_projection_scores.csv`). Both the heatmap section and the projection section
 read from disk, so every figure re-renders without rebuilding the matrix. Only a change to
@@ -314,7 +317,7 @@ test observations unclassified. On the current data **no cell is untunable**, bu
 small strain model groups sit close to the boundary (rarest class = 3), so a single lost
 animal could blank a strain's cells. Treat a blank tile as a signal that upstream
 filtering moved. The bigger practical caveat is fragility rather than failure:
-[TODO: recount] of [TODO: recount] cells are tuned on a rarest class of ≤ 5 (the DBA/2J,
+30 of 121 cells are tuned on a rarest class of ≤ 5 (all 10 cells of each of the DBA/2J,
 NOD/ShiLtJ and BALB/cJ model groups), which is why `train_min_class_n` and `folds_used`
 are recorded per cell.
 
@@ -447,7 +450,7 @@ black to white above 0.6).
 ### `OW_dose_response.R`
 
 Ordinal regression modelling of opioid dose as an *ordered* outcome. Treats dose as a
-ranked variable (Baseline < Low < High) rather than unordered classes, fits a regularized
+ranked variable (Baseline < Withdrawal < High) rather than unordered classes, fits a regularized
 cumulative link model (CLM) per strain, measures cross-strain generalisation, and projects
 two held-out cohorts through the fitted models.
 
@@ -458,10 +461,10 @@ here. All dimensionality-reduction models live in `OW_imputation_sPCA_LDA.R`.
 
 | Object | Value | What it controls |
 |---|---|---|
-| `na.max.pct.missing` | `50` | Branch 1 of the NA cascade. Deliberately looser than the `25` used in `OW_imputation_sPCA_LDA.R`: the dose designs split the same mice across 3 dose levels, so cells are smaller and a 25% bar would strip most of the feature universe. |
+| `na.max.pct.missing` | `25` | Branch 1 of the NA cascade. Same global default from `utils.R` as `OW_imputation_sPCA_LDA.R` — `OW_dose_response.R` never reassigns it, even though the dose designs split the same mice across 3 dose levels and so have smaller per-cell counts. |
 | `na.min.observations` | `3` | Branch 2 of the cascade. |
 | `dose_levels_or_3dose` | `c("Naive", "10-50_1/day", "20-100_2/day")` | The ordinal scale. Order **is** the model — `factor(..., ordered = TRUE)` makes this the rank sequence the CLM fits against. |
-| `dose_labels_or_3dose` | Baseline / Low / High | Display labels on every axis and legend. |
+| `dose_labels_or_3dose` | Baseline / Withdrawal / High | Display labels on every axis and legend. |
 | `first_pheno_col_or` | `6` | Columns 1–5 are metadata; features start at 6. |
 | `or_base_path` | `results/preprint_figures/dose_response/OR_modelling/` | Output root; every model writes to a subdirectory of this. |
 
@@ -472,7 +475,7 @@ Hard-coded inside `run_or_pipeline()` and its helpers rather than exposed at the
 - **Cross-validation** — `k_folds = 10L`, `seed = 42L`.
 - **Bootstrap** — `B = 10000` for the reported CI, plus a second `B = 50000` run purely as a stability diagnostic.
 - **Diagnostic trip points** — warn if `|skewness| > 0.5`, or if the CI endpoints shift more than `0.01` between B=10 000 and B=50 000.
-- **Latent diagram** — `n_pts = 400`, `x_pad = 1.5`, logistic densities at `scale = 1`.
+- **Latent diagram** — `n_pts = 400`, `x_pad = 1.5`, kernel density curves (`stats::density()`) at a fixed bandwidth `bw = 1`, not a parametric logistic density (see `utils.R` §9).
 - **Cohort filters** — Acute is `inter_inj == 120`; NAL is `inter_inj == 30`. Using 120 for NAL returns zero rows.
 
 #### 1. Data import and the 3-dose / 4-strain subset
@@ -487,8 +490,8 @@ filenames as `Naive`), then narrowed to the dose-response design:
 4. Drops `x0:x149` and `ll`, `inter_inj`, `file_name`, `pen_id`, `cohort`.
 
 NA filtering and imputation then reuse `make_na_summary()` → `filter_na_summary()` →
-`median_imputation_by_strain_and_tx()` exactly as documented above, at the looser `50` / `3`
-thresholds. Writes `results/dose_response_all_mice_imputed.csv`.
+`median_imputation_by_strain_and_tx()` exactly as documented above, at the same `25` / `3`
+thresholds used everywhere else. Writes `results/dose_response_all_mice_imputed.csv`.
 
 #### 2. The CLM pipeline: three functions, deliberately split
 
@@ -518,7 +521,7 @@ reported coefficients and latent scores — but none of the performance metrics.
   mouse's baseline and withdrawal observations never straddle train/test. `k` is capped at
   the number of unique mice.
 - `group = NULL` → class-stratified round-robin folds, capped at the smallest class size.
-  **All three call sites pass `mouse_id`, so this branch is never exercised** by the script
+  **Both call sites pass `mouse_id`, so this branch is never exercised** by the script
   as written.
 
 Each fold recomputes its own center/SD from *training rows only* and scales both train and
@@ -621,15 +624,15 @@ a score built on partial data.
 
 | Cohort | Filter | Hypothesis |
 |---|---|---|
-| Acute | `tx == "Acute", inter_inj == 120, strain == "C57BL/6J"` | Falls between Baseline and Low |
+| Acute | `tx == "Acute", inter_inj == 120, strain == "C57BL/6J"` | Falls between Baseline and Withdrawal |
 | NAL | `tx == "NAL", inter_inj == 30, strain == "C57BL/6J"` | Compared against the training groups |
 
 Each writes a per-mouse table (eta', per-class probabilities, predicted class, and which
 threshold interval eta' lands in via `findInterval()`) and a cohort summary contrasting the
 cohort's mean eta' against each training group's mean — the quantitative form of the
-hypothesis. Three figures per cohort: a score strip with the CLM thresholds as dashed lines,
-a latent density plot extended with a fourth curve, and per-mouse stacked probability bars
-ordered by eta'.
+hypothesis. Four figures per cohort: a score strip with the CLM thresholds as dashed lines,
+a latent density plot extended with a fourth curve, per-mouse stacked probability bars
+ordered by eta', and a stacked latent+score composite mirroring `OR_latent_score_combined.pdf`.
 
 The NAL section reuses `project_onto_or()` and `make_acute_table()` verbatim; only the
 summary builder and figure builders are duplicated for relabelling, with NAL added to the
@@ -646,7 +649,7 @@ palette locally as grey `#7A7A7A` so `utils.R` stays untouched.
   `OR_RPS_skill_heatmap.pdf` (±`_vals`)
 - `OR_modelling/acute_projection/<MODEL>/` and `nal_projection/<MODEL>/` —
   `*_projection_scores.csv`, `*_projection_summary.csv`, `*_scores_strip.pdf`,
-  `*_latent_diagram.pdf`, `*_pred_probabilities.pdf`
+  `*_latent_diagram.pdf`, `*_pred_probabilities.pdf`, `*_latent_score_combined.pdf`
 
 ---
 
@@ -684,7 +687,7 @@ meant to be eyeballed — neither feeds the publication figures automatically.
 
 | Survey | Ranks by | Finds |
 |---|---|---|
-| **1 — cross-strain variance** | Each feature is z-scored across all mice (`scale()`), averaged within strain, then ranked by `max − min` of those 9 strain means | Features whose withdrawal response *differs most between strains*. Z-scoring first prevents units from driving the ranking. |
+| **1 — cross-strain variance** | Each feature is z-scored across all mice (`scale()`), averaged within strain, then ranked by `max − min` of those 8 strain means | Features whose withdrawal response *differs most between strains*. Z-scoring first prevents units from driving the ranking. |
 | **2 — directional consistency** | `select_consistent_features()` (`utils.R` §5), filtered to `directional_consistency > 0.7`, then ranked by `signal_to_noise` (mean absolute change ÷ SD) | Features reliably altered *in the same direction* across mice, even where the magnitude varies by strain. |
 
 `select_consistent_features()` treats every numeric column as a feature, so `mouse_id` is
@@ -752,6 +755,87 @@ because the phenotype names make the table wider than the text block.
   `<feature>_baseline_behavior.pdf` for baseline locomotion
 - `results/preprint_figures/tables/` — `delta_phenotype_stats.csv` and
   `delta_phenotype_stats.txt` (LaTeX)
+
+---
+
+### `create_summary_table.R`
+
+**Runs last**, after all three analysis scripts above. Fits and tunes nothing — every table
+it produces is re-derived from CSVs those scripts already wrote, so this script can never
+disagree with the figures built from the same run. Its job is to assemble the manuscript's
+sample-size and supplemental tables, in both CSV and copy-paste-ready LaTeX (`.txt`) form via
+`write_latex_table()` (`utils.R` §10).
+
+#### 1. Sample-size tables
+
+Re-imports and re-filters `OW_final_nextflow_dataset.csv` the same way
+`OW_imputation_sPCA_LDA.R` does (drop `C3H/HeJ` and `SWR/J`, relabel `"aseline"` filenames as
+`Naive`, keep the 30-min Naive / 120-min withdrawal design), then classifies every mouse by
+which treatment levels it contributes (`Naive only` / `Withdrawal only` / `Withdrawal and
+Naive` / plus the two `High Withdrawal` variants for the 20-100_2/day dose-response arm).
+Four tables come out of one classifier, pivoted differently: by strain
+(`treatment_summary.csv`), by strain × sex (`treatment_by_sex_summary.csv`), by activity
+group (`activity_summary.csv`), and by activity group × sex (`activity_by_sex_summary.csv`).
+The strain and activity tables are then row-bound into two combined LaTeX tables
+(`n_sex_collapsed.txt`, `n_by_sex.txt`) with the pooled activity-group rows relabelled "Low
+Activity" / "High Activity" / "All mice".
+
+#### 2. Ordinal-regression performance table
+
+Reads `OR_rps_summary.csv` and `OR_kfold_cv_summary.csv` from each of the five
+`OW_dose_response.R` output directories (pooled + 3 single-strain 3-dose models + the
+C57BL/6J 3-dose model, which is routed under a `3dose/` subdirectory to distinguish it from
+the excluded 4-dose/Acute design) and assembles one row per model: RPS skill score with its
+bootstrap CI, overall F1-beta and accuracy. Every lookup is by name and asserts it matched
+exactly one record, so an upstream column rename or row reorder fails loudly here rather than
+silently shifting a value. Writes `OR_model_metrics.csv` / `.txt`.
+
+#### 3. sPCA / sPLS-DA parameter and non-zero-loading tables
+
+Reads `sPCA_final_model_parameters.csv` and `sPLSDA_final_model_parameters.csv`, drops the
+duplicate-fit rows (`sPCA_deltas_loco`, `sPLSDA_all_mice.tx_shape_strain_color` — the same
+fits as `sPCA_strain_deltas` / `sPLSDA_all_mice` under a second label for a differently
+coloured figure), and writes the trimmed parameter tables (`sPCA_model_parameters.csv` /
+`.txt`, `sPLSDA_model_parameters.csv` / `.txt`).
+
+`compile_loading_table()` then builds the companion non-zero-loading tables — one row per
+feature, one column per model × component — by reading the per-model
+`*_PC_feature_loadings.csv` / `*_sPLS-DA_feature_loadings.csv` files those scripts wrote, and
+asserting each model's `colSums(loadings != 0)` matches the non-zero counts already recorded
+in its parameter row. A feature absent from a model's own feature set lands as `NA`; a
+feature present but not selected lands as `0` — the two are kept distinct all the way to the
+output, since collapsing them would hide a real distinction. Writes
+`sPCA_nonzero_loadings.csv` (no LaTeX companion — 13 models × components is ~90 numeric
+columns, a spreadsheet artifact rather than a typesettable table) and
+`sPLSDA_nonzero_loadings.csv` / `.txt` (the LaTeX version renders landscape, `longtable`,
+`scriptsize`, since it spans pages at 15 columns).
+
+An OR-side companion (`OR_nonzero_loadings.csv`, CSV only) is built separately from
+`OR_feature_weights.csv` per model, since an OR fit's coefficients have no per-component axis
+and no zero-filled "full" matrix to select non-zeros from.
+
+#### 4. Modelling feature-definitions glossary
+
+One row per phenotype × measure combination that reaches any of the three model families
+(sPCA, sPLS-DA, OR), built from the union of features in the loading/weight tables above,
+parsed back into pipeline / phenotype / measure via four naming-grammar regexes (JABS bin
+features, the rearpaw morphometrics prefix-measure exception, the remaining morphometrics
+features, and gait). Phenotype and measure definitions and units are joined in from a
+hand-curated guide workbook (`Nextflow_features_measures.xlsx`) — the single source of truth
+for this table; a value this script cannot fill from the guide is left blank, marked
+`**`-prefixed where inferred from the data instead, and listed on a companion "unresolved"
+sheet rather than silently omitted. Writes both sheets to
+`modelling_feature_definitions.xlsx` via `writexl` (styling per cell is not available without
+`openxlsx`, hence the `**` marker convention instead of cell shading).
+
+**Outputs** (all under `results/preprint_figures/tables/`)
+
+- `treatment_summary.csv`, `treatment_by_sex_summary.csv`, `activity_summary.csv`,
+  `activity_by_sex_summary.csv`, `n_sex_collapsed.txt`, `n_by_sex.txt`
+- `OR_model_metrics.csv` / `.txt`, `OR_nonzero_loadings.csv`
+- `sPCA_model_parameters.csv` / `.txt`, `sPCA_nonzero_loadings.csv`
+- `sPLSDA_model_parameters.csv` / `.txt`, `sPLSDA_nonzero_loadings.csv` / `.txt`
+- `modelling_feature_definitions.xlsx` (`definitions` + `unresolved` sheets)
 
 ---
 
@@ -870,7 +954,7 @@ Organised into **ten** numbered sections:
 |---|---|---|
 | `withdrawal_colors` | Naive `#2C5F8D`, 10-50_1/day `#C84630` | Every two-group Baseline/Withdrawal figure |
 | `withdrawal_dose_response_colors` | + Acute `#C47A2B`, 20-100_2/day `#32093B` | Dose-response scores, latent diagrams, Acute projection |
-| `strain_delta.colors` | `RColorBrewer::brewer.pal(8, "Dark2")` + `#9E9E9E` + `#545454` | The 9 strains (Dark2 caps at 8, so two greys extend it) |
+| `strain_delta.colors` | `RColorBrewer::brewer.pal(8, "Dark2")` + `#9E9E9E` + `#545454` | The 8 strains — Dark2 alone now covers all 8, so both appended greys are unused since SWR/J was dropped from the model set (they were a 9th/10th spare) |
 | `strain_delta_loco.colors` | `brewer.pal(9, "Greens")[4:9]` | Continuous baseline-locomotion gradient; the light end is dropped so pale points stay visible |
 | `strain_delta_loco_sPLSDA.colors` | Low `#74C476`, High `#00441B` | Two-level activity group |
 | `tx_shapes` | 10-50_1/day = `4` (×), Naive = `21` (filled circle) | The one figure encoding treatment by shape and strain by colour |
@@ -1187,7 +1271,9 @@ There are **two** fold assigners, deliberately not merged. The stratified one is
   metric; returns `NA` rather than `NaN` for a rate whose denominator is zero. Called by
   both `kfold_splsda()` (pooled and per-fold) and `cell_metrics()`, which is what makes
   the diagonal and off-diagonal of the cross-group matrix comparable by construction.
-- **`assign_folds_by_group(group_vec, k_folds = 10, seed = 42)`** — the original primitive.
+- **`assign_folds_by_group(group_vec, k_folds = 10, seed = 127)`** — the original primitive.
+  (The function's own default seed is 127; `run_or_pipeline()` always passes its own `seed`
+  argument, default 42, so 127 is never exercised in practice.)
   Shuffles the *unique* group ids and deals them round-robin into folds, then maps each
   observation to its group's fold, so a mouse's baseline and withdrawal rows can never
   straddle train and test. `k` is capped at the number of unique groups. Now used only by
@@ -1195,9 +1281,9 @@ There are **two** fold assigners, deliberately not merged. The stratified one is
 - **`assign_folds_stratified_by_group(group_vec, class_vec, k_folds = 10, seed = 42, max_attempts = 100)`**
   — subject-grouped *and* class-stratified, with `k` capped at the number of subjects
   carrying the rarest class rather than the total subject count. Used only by
-  `kfold_splsda()`. **Why it exists:** only [TODO: recount] of [TODO: recount] mice
-  contribute both a baseline and a withdrawal observation, and [TODO: recount] strains
-  have none, so once `k` is capped at the smallest treatment group (as low as 3) the
+  `kfold_splsda()`. **Why it exists:** only 34 of 115 mice
+  contribute both a baseline and a withdrawal observation, and 3 strains (AKR/J,
+  BALB/cJ, C57BL/6J) have none, so once `k` is capped at the smallest treatment group (as low as 3) the
   plain assigner can put every minority-class mouse in one fold and leave that fold's
   *training* set single-class — unfittable. For a strain with a small, lopsided
   Naive/withdrawal split (e.g. 3 Naive-only, 5 withdrawal-only mice, `k = 3`), that
@@ -1219,7 +1305,7 @@ There are **two** fold assigners, deliberately not merged. The stratified one is
     refits. A non-sparse model stores `rep(ncol(X), ncomp)`, making this a no-op.
   - **`ncomp`** defaults to `splsda_choice_ncomp` — what CV *chose* — not `splsda_ncomp`,
     which `splsda_spec()` floors at 2 so the comp1 × comp2 scatter can be drawn. Those
-    differ for [TODO: recount] of the eleven models, and scoring at the floored count would report a
+    differ for 9 of the eleven models, and scoring at the floored count would report a
     component the tuning rejected. Pass `ncomp` explicitly to override.
   - **Scaling is *not* inherited.** `model$X` is z-scored on the full data, so refitting
     from it lets every fold's centering see its own held-out mice. Each fold re-derives
@@ -1247,8 +1333,10 @@ There are **two** fold assigners, deliberately not merged. The stratified one is
 
 #### §8 — Statistical utilities
 
-`bootstrap_rps_skill(rps_obs, null_rps_obs, B = 10000, seed = 42, conf_level = 0.95)`
-returns a percentile confidence interval for the RPS skill score. The resampling is
+`bootstrap_rps_skill(rps_obs, null_rps_obs, B = 10000, seed = 127, conf_level = 0.95)`
+returns a percentile confidence interval for the RPS skill score. The function's own default
+seed is `127`; `run_or_pipeline()` always calls it with `seed = seed`, which defaults to `42`
+there, so `127` is never actually used in this pipeline. The resampling is
 **paired**: one index set is drawn per replicate and applied to *both* the model and null
 RPS vectors, so the interval reflects variability in the skill *difference* rather than in
 each vector independently. Returns the point estimate, both CI bounds, the confidence level,

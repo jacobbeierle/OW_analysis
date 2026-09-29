@@ -17,9 +17,20 @@ boli counts) are exported from a Nextflow pipeline and processed through four st
    delta computation (withdrawal minus baseline).
 3. **Dimensionality reduction** — sparse PCA (sPCA) and sparse PLS-DA (sPLS-DA) to
    identify behavioral phenotypes that separate treatment conditions and strains.
-4. **Ordinal regression** — regularized cumulative link models (CLM) with leave-one-out
-   cross-validation and Ranked Probability Score evaluation to characterize the dose-response
-   structure of withdrawal behavior.
+4. **Ordinal regression** — regularized cumulative link models (CLM) with subject-grouped
+   k-fold cross-validation and Ranked Probability Score evaluation to characterize the
+   dose-response structure of withdrawal behavior.
+
+---
+
+## Manuscript Methods Text
+
+`METHODS_sPCA.md`, `METHODS_sPLS-DA.md`, `METHODS_sPLSDA_performance.md`, and
+`METHODS_OrdinalRegression.md` (repo root) are manuscript-ready methods write-ups for each
+analysis stage, verified against the current code and the generated result tables under
+`results/preprint_figures/`. They are written for the preprint's methods section, not for
+developers — see `src/README.md` and `src/nextflow_postprocess_src/README.md` for pipeline
+and code documentation.
 
 ---
 
@@ -34,18 +45,17 @@ OW_preprint_analysis/
 ├── features_removed_from_curated_dataset.csv  ← log of features excluded and the reason for each
 │
 ├── Nextflow_Output/                   ← raw per-cohort Nextflow output (inputs to postprocessing)
-│   ├── OW_Pilot/
-│   ├── OW_V1-5/
-│   ├── OW_WS1-2/
-│   ├── OW_WS3-4/
-│   ├── OW_WS5/
+│   ├── OW_Pilot/, OW_V1-5/, OW_WS1-2/, OW_WS3-4/, OW_WS5/, OW_All/, OW_corner_corrected/, All_groups/
+│   │                                  ← one folder per data-intake batch; names grow as cohorts are added
 │   └── final_nextflow_feature_data/  ← merged intermediate files produced by the postprocessing pipeline
 │
 ├── src/                               ← analysis scripts (see src/README.md for details)
 │   ├── utils.R                        ← shared functions sourced by all analysis scripts
 │   ├── OW_imputation_sPCA_LDA.R       ← main imputation + sPCA / sPLS-DA pipeline
-│   ├── OW_dose_response.R             ← dose-response sPCA / sPLS-DA + ordinal regression
+│   ├── OW_dose_response.R             ← dose-response ordinal regression (CLM)
 │   ├── OW_strain_delta_figs.R         ← strain-level delta figures and feature selection
+│   ├── create_summary_table.R         ← builds manuscript summary/supplemental tables from the outputs above
+│   ├── verify_cross_model.R           ← standalone structural checks for the cross-model validation matrix
 │   ├── nextflow_postprocess_src/      ← Nextflow postprocessing pipeline (run first; see below)
 │   └── Legacy/                        ← earlier exploratory scripts; not part of primary pipeline
 │
@@ -87,15 +97,17 @@ previous one. Full documentation is in `src/nextflow_postprocess_src/README.md`.
 | 1 | `NextFlow_Output_QC_Postprocess_1.R` | Reads raw Nextflow output (features, gait, morphometrics, fecal boli, QC reports); applies QC thresholds; flags duplicates and missing recordings; produces intermediate CSVs and fecal boli QC figures for manual review. |
 | 2 | `merge_all_dataframes_2.R` | Merges QC-passed feature files across all cohorts with metadata; checks for cross-file discrepancies; outputs `merged_nextflow_dataset.csv`. |
 | 3 | `final_dataframe_QC_3.R` | Final curation: removes zero-variance and manually excluded features; generates z-score outlier figures; outputs `OW_final_nextflow_dataset.csv` and `features_removed_from_curated_dataset.csv`. |
-| 4 | `corr_heatmaps_4.R` | Computes pairwise and partial correlations (controlling for sex, test date, strain) among features; renders correlation heatmaps. |
+
+`corr_heatmaps_4.R` (pairwise/partial feature correlation heatmaps) was removed from the
+pipeline; the three scripts above are the current postprocessing sequence.
 
 ---
 
 ## Analysis Scripts (`src/`)
 
-All three scripts below set `setwd()` to the project root and source `src/utils.R` for
-shared functions. Run them from the project root after the postprocessing pipeline is
-complete.
+The three analysis scripts below (plus `create_summary_table.R`, which runs last) set
+`setwd()` to the project root and source `src/utils.R` for shared functions. Run them from
+the project root after the postprocessing pipeline is complete.
 
 ### `src/OW_imputation_sPCA_LDA.R` — Main analysis
 
@@ -104,7 +116,7 @@ strain/treatment groups, synthesises missing timepoints (`complete_and_impute`),
 computes withdrawal-minus-baseline delta values. Then runs sPCA and sPLS-DA:
 
 - All mice combined
-- Per strain (9 strains)
+- Per strain (8 strains, after excluding C3H/HeJ and SWR/J)
 - By pre-defined locomotor activity group (Low / High)
 - A cross-group performance matrix (how well does each strain's model generalise to others?)
 
@@ -113,16 +125,22 @@ matrices.
 
 ### `src/OW_dose_response.R` — Dose-response analysis
 
-Extends the main analysis to a dose-response design (Naive / Acute / Low-chronic /
-High-chronic) for the four strains included in that cohort. Runs the same sPCA / sPLS-DA
-pipeline on dose subsets, then fits a regularized cumulative link model (CLM, lasso penalty
-via `ordinalNet`) for each strain and dose design:
+Ordinal regression only — this script contains **no sPCA or sPLS-DA**; all
+dimensionality-reduction models live in `OW_imputation_sPCA_LDA.R`. Treats dose as a ranked
+outcome (Naive < 10-50_1/day < 20-100_2/day) for the four strains in that design
+(129S1/SvImJ, BALB/cJ, C57BL/6J, DBA/2J) and fits a regularized cumulative link model (CLM,
+lasso penalty via `ordinalNet`) per strain plus one pooled model:
 
-- LOO-CV with centroid distance to guard against overfitting
+- Subject-grouped 10-fold cross-validation (mouse-level, never split across folds) to guard
+  against overfitting
 - Ranked Probability Score (RPS) skill score with bootstrap 95% CI to evaluate ordinal
   predictive accuracy
+- A 4×4 cross-strain generalisation matrix (how well does a CLM trained on one strain
+  predict dose in another?)
 - Negated linear predictor (eta') as a continuous withdrawal severity score per mouse
 - Latent variable threshold diagrams visualising the CLM dose boundaries
+- Projection of two held-out C57BL/6J cohorts (Acute, NAL) onto the fitted latent axis,
+  without refitting
 
 ### `src/OW_strain_delta_figs.R` — Strain delta figures
 
@@ -132,9 +150,28 @@ top 100 most variable and most directionally consistent features across strains 
 generates fixed-panel publication figures for the 6 features selected for the paper.
 Includes Kruskal-Wallis strain-effect tests for each.
 
+### `src/create_summary_table.R` — Manuscript summary tables
+
+Runs last. Reads the CSVs already written by the three scripts above — no model is
+refit or re-tuned here — and assembles the sample-size, model-parameter, non-zero-loading,
+and OR-performance tables used in the manuscript and its supplement, plus a feature
+definitions glossary built from a hand-curated feature guide (`Nextflow_features_measures.xlsx`).
+Writes both CSV and copy-paste-ready LaTeX (`.txt`) versions via `write_latex_table()`
+(`utils.R` §10).
+
+### `src/verify_cross_model.R` — Cross-model validation checks
+
+Not part of the pipeline: a standalone, fast (seconds) structural check on the cross-group
+performance matrix in `OW_imputation_sPCA_LDA.R`. Asserts that `comparison_group()`
+reproduces `CROSS_MODEL_MAP.csv` exactly, that no cell shares mice between its train and
+test frames, and that every training frame is large enough to tune. Source
+`OW_imputation_sPCA_LDA.R` through the cross-model helper definitions, then source this
+script. Run it after touching anything in that section.
+
 ### `src/utils.R` — Shared utility library
 
-Sourced by all three analysis scripts. Contains:
+Sourced by all four scripts above (the three analysis scripts plus `create_summary_table.R`).
+Contains:
 
 | Section | Contents |
 |---|---|
@@ -144,9 +181,10 @@ Sourced by all three analysis scripts. Contains:
 | 4. Data Quality & Imputation | `make_na_summary`, `filter_na_summary`, `median_imputation_by_strain_and_tx`, `complete_and_impute` |
 | 5. Feature Selection | `select_consistent_features` — directional consistency filter + signal-to-noise ranking |
 | 6. Dimensionality Reduction | `tune_spca_model` (expensive keepX/ncomp search, results cached to CSV) plus `sPCA_by_group` and `sPLSDA_by_group` — two independent models over the same feature block, each returning figures and data frames |
-| 7. Cross-Validation | `loocv`, `loocv_multiclass` — LOO-CV for binary and multi-class sPLS-DA models |
+| 7. Cross-Validation | `binary_metrics`, `assign_folds_by_group`, `assign_folds_stratified_by_group`, `kfold_splsda` — the subject-grouped k-fold CV actually used by every sPLS-DA model and the cross-group matrix. `loocv`/`loocv_multiclass` (leave-one-out) are also defined here but are legacy reference implementations not called by any current script. |
 | 8. Statistical Utilities | `bootstrap_rps_skill` — paired bootstrap CI for the RPS skill score |
 | 9. Visualization Utilities | `plot_or_latent_diagram` — CLM latent variable threshold diagram |
+| 10. LaTeX Table Export | `write_latex_table` and helpers — turns a data frame into a copy-paste-ready booktabs table; used by `OW_strain_delta_figs.R` and `create_summary_table.R` |
 
 ---
 
@@ -162,6 +200,7 @@ the repo; final figures are gitignored (`results/preprint_figures/`).
 | `all_mouse_imputed_completed_deltas.csv` | `OW_imputation_sPCA_LDA.R` | Withdrawal-minus-baseline delta values across all strains |
 | `*dose_response_imputed.csv` | `OW_dose_response.R` | Imputed data for the dose-response strains |
 | `dose_response_all_mice_imputed.csv` | `OW_dose_response.R` | Pooled dose-response imputed dataset |
+| `preprint_figures/tables/*.csv` / `.txt` | `create_summary_table.R` | Manuscript sample-size, model-parameter, non-zero-loading, and OR-performance tables (CSV + LaTeX) |
 
 ---
 

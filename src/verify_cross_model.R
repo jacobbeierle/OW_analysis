@@ -29,16 +29,19 @@ ok <- function(label, cond, detail = "") {
 # ---------------------------------------------------------------------------
 cat("\n=== 1. comparison_group() vs CROSS_MODEL_MAP.csv ===\n")
 
-# TODO: SWR/J was removed from the model set (CROSS_MODEL_MAP.csv is now
-# 11 x 11), so the counts hardcoded below (12 x 12, the 12/92/20/20 census,
-# the 44 fragile cells, and the "132 cells, 11 per model" check further down)
-# are stale and need to be recomputed against an actual rerun rather than
-# guessed.
+# SWR/J was removed from the model set (see the strain filter earlier in
+# OW_imputation_sPCA_LDA.R), so CROSS_MODEL_MAP.csv is 11 x 11, not 12 x 12.
+# The counts below (121-cell spec, 11/74/18/18 census, 30 fragile cells, and
+# the "110 cells, 10 per model" check further down) were recomputed from an
+# actual rerun (results/preprint_figures/sPLS-DA_plots/conf_matrix/
+# cross_group_model_performance.csv, cross-checked against
+# METHODS_sPLS-DA.md and METHODS_sPLSDA_performance.md, both of which
+# independently state the same 121-cell / 74-18-18 census).
 spec <- read.csv("CROSS_MODEL_MAP.csv", row.names = 1, check.names = FALSE)
 # The map is written with the same group order as all_groups.
 spec <- spec[, colSums(!is.na(spec)) > 0, drop = FALSE]
 
-ok("map is 12 x 12", nrow(spec) == 12 && ncol(spec) == 12,
+ok("map is 11 x 11", nrow(spec) == 11 && ncol(spec) == 11,
    sprintf("(got %d x %d)", nrow(spec), ncol(spec)))
 ok("map row names match all_groups", setequal(rownames(spec), all_groups),
    paste("diff:", paste(setdiff(rownames(spec), all_groups), collapse = ",")))
@@ -53,7 +56,7 @@ for (m in all_groups) for (t in all_groups) {
     mismatch <- rbind(mismatch, data.frame(model = m, test = t,
                                            spec = want, got = got))
 }
-ok("all 144 cells match the spec", is.null(mismatch),
+ok("all 121 cells match the spec", is.null(mismatch),
    if (!is.null(mismatch)) sprintf("(%d mismatches)", nrow(mismatch)) else "")
 if (!is.null(mismatch)) print(mismatch, row.names = FALSE)
 
@@ -62,8 +65,8 @@ census <- table(factor(unlist(lapply(all_groups, function(m)
   levels = 1:4))
 cat("  census:", paste(sprintf("g%s=%d", names(census), as.integer(census)),
                        collapse = "  "), "\n")
-ok("census is 12/92/20/20",
-   identical(as.integer(census), c(12L, 92L, 20L, 20L)))
+ok("census is 11/74/18/18",
+   identical(as.integer(census), c(11L, 74L, 18L, 18L)))
 
 # Groups 3 and 4 are transposes of each other by construction.
 trans_ok <- all(vapply(all_groups, function(m)
@@ -130,9 +133,10 @@ ok("zero untunable training frames", nrow(untunable) == 0,
 if (nrow(untunable)) print(untunable, row.names = FALSE)
 
 fragile <- unique(tight[tight$train_min_class <= 5, c("model", "test")])
-cat(sprintf("  cells tuned on a rarest class of <= 5: %d (expected 44)\n",
+cat(sprintf("  cells tuned on a rarest class of <= 5: %d (expected 30)\n",
             nrow(fragile)))
-ok("44 fragile cells, as computed at planning time", nrow(fragile) == 44L,
+ok("30 fragile cells (all of DBA/2J, NOD/ShiLtJ, BALB/cJ as model)",
+   nrow(fragile) == 30L,
    sprintf("(got %d)", nrow(fragile)))
 
 # ---------------------------------------------------------------------------
@@ -187,8 +191,8 @@ if (!file.exists(proj_csv)) {
 
   cells <- unique(pr[, c("model", "test", "comparison_group", "ncomp_plot",
                          "in_sample")])
-  ok("132 cells, 11 per model", nrow(cells) == 132L &&
-       all(table(cells$model) == 11L), sprintf("(got %d)", nrow(cells)))
+  ok("110 cells, 10 per model", nrow(cells) == 110L &&
+       all(table(cells$model) == 10L), sprintf("(got %d)", nrow(cells)))
   ok("no diagonal cell has a projection", !any(cells$comparison_group == 1L))
 
   joined <- merge(cells, pf, by.x = c("model", "test"),

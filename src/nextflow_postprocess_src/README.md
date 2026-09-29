@@ -1,9 +1,10 @@
 # Nextflow Output Postprocessing Pipeline
 
 R scripts that take raw per-video Nextflow outputs from the JABS pipeline through QC
-screening, merging, and final curation to produce an analysis-ready dataset. Run the four
+screening, merging, and final curation to produce an analysis-ready dataset. Run the three
 scripts in order (denoted by the number in each filename) before running any analysis
-scripts in `src/`.
+scripts in `src/`. A fourth script, `corr_heatmaps_4.R` (pairwise/partial feature
+correlation heatmaps), was part of this pipeline but has since been removed.
 
 ---
 
@@ -117,21 +118,9 @@ use it as a robust template.
 - `qc/qc_figs/zscore_boxplots/most_freq_outliers_boxplot_outlier_figs.pdf`
 - `qc/qc_figs/zscore_boxplots/outlier_videos_summary.csv`
 
-**Before moving to script 4 or to the analysis scripts:**
+**Before moving to the analysis scripts:**
 1. Review all QC figures. If additional videos or mice need to be excluded, re-run script 2
    or script 3 as appropriate — do not edit the merged dataset manually.
-
----
-
-### `corr_heatmaps_4.R`
-
-Computes pairwise and partial correlations among features (controlling for sex, test date,
-and strain) and renders correlation heatmaps using `ComplexHeatmap`. Intended to
-characterise feature redundancy and multicollinearity before dimensionality reduction.
-
-**Inputs:** `OW_final_nextflow_dataset.csv` (output of script 3).
-
-**Outputs:** Correlation heatmap PDFs.
 
 ---
 
@@ -152,8 +141,7 @@ OW_preprint_analysis/              ← project root / working directory
 │   └── nextflow_postprocess_src/
 │       ├── NextFlow_Output_QC_Postprocess_1.R
 │       ├── merge_all_dataframes_2.R
-│       ├── final_dataframe_QC_3.R
-│       └── corr_heatmaps_4.R
+│       └── final_dataframe_QC_3.R
 │
 ├── Nextflow_Output/
 │   ├── <cohort_folders>/         (raw Nextflow output; files found recursively)
