@@ -708,7 +708,8 @@ fig_spca_pc2_loadings <- df_spca_pc2_nonzero |>
                                                       size = 16, color = "black"),
                  axis.text.y  = ggplot2::element_text(size = 14, color = "black"),
                  axis.title.x = ggplot2::element_text(size = 18),
-                 axis.title.y = ggplot2::element_text(size = 18))
+                 axis.title.y = ggplot2::element_text(size = 18),
+                 plot.background = ggplot2::element_rect(fill = NA, color = NA))
 print_fixed_panel_size(fig_spca_pc2_loadings, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC2_nonzero_loadings.pdf", width = 20)
 # The plotted features, in plotted order -- the figure's source table.
 write.csv(df_spca_pc2_nonzero[, c("Feature", "PC2")],
@@ -2393,34 +2394,42 @@ heatmap.width <- 5.9
 heatmap.height <- 5
 #F1
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_F1_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.f1, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.f1, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_F1_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.f1_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.f1_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 
 #Accuracy
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_acc_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.acc, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.acc, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_acc_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.acc_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.acc_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 
 #Sensitivity
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_sens_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.sens, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.sens, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_sens_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.sens_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.sens_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 
 #Specificity
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_speficificity_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.spec, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.spec, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_speficificity_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
-draw(plot.spec_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+draw(plot.spec_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 
 ht_opt(RESET = TRUE)

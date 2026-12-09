@@ -485,6 +485,7 @@ build_or_figures <- function(res) {
     fig_weights <- ggplot(res$or_coef_df, aes(x = feature, y = coefficient)) +
       geom_bar(stat = "identity", color = "black") +
       theme_classic(base_size = 12) +
+      theme_transparent_bg() +
       labs(x = "Feature", y = "OR Coefficient") +
       theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5,
                                        size = 16, color = "black"),
@@ -512,6 +513,7 @@ build_or_figures <- function(res) {
     ggplot2::scale_fill_gradient(low = "white", high = "steelblue") +
     ggplot2::labs(x = "Actual", y = "Predicted") +
     ggplot2::theme_minimal(base_size = 20) +
+    theme_transparent_bg() +
     ggplot2::theme(
       legend.position = "none",
       panel.grid      = ggplot2::element_blank(),
@@ -950,13 +952,15 @@ or_heatmap.height <- 4.5
 pdf(paste0(or_cross_path, "OR_RPS_skill_heatmap.pdf"),
     width = or_heatmap.width, height = or_heatmap.height, bg = "transparent")
 draw(plot_or_cross_heatmap(or_cross_performance, "rps_skill"),
-     heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+     heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 
 pdf(paste0(or_cross_path, "OR_RPS_skill_heatmap_vals.pdf"),
     width = or_heatmap.width, height = or_heatmap.height, bg = "transparent")
 draw(plot_or_cross_heatmap(or_cross_performance, "rps_skill", numbers = TRUE),
-     heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"))
+     heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
+     background = "transparent")
 dev.off()
 
 
@@ -1131,6 +1135,7 @@ build_acute_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5, bw = 1) {
     scale_y_continuous(expand = expansion(mult = c(0.13, 0.05))) +
     labs(x = "Latent Withdrawal Score", y = "Density") +
     theme_classic(base_size = 12) +
+    theme_transparent_bg() +
     theme(legend.position = "right",
           axis.title = element_text(size = 12, face = "bold"),
           axis.text  = element_text(color = "black"))
@@ -1155,6 +1160,7 @@ build_acute_probbars <- function(res, proj, mouse_ids) {
     labs(x = "Acute mouse (ordered by latent score)",
          y = "Predicted probability") +
     theme_classic(base_size = 12) +
+    theme_transparent_bg() +
     theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 8),
           axis.title  = element_text(size = 12, face = "bold"))
 }
@@ -1375,6 +1381,7 @@ build_nal_latent <- function(res, proj, n_pts = 400L, x_pad = 1.5, bw = 1) {
     scale_y_continuous(expand = expansion(mult = c(0.13, 0.05))) +
     labs(x = "Latent Withdrawal Score", y = "Density") +
     theme_classic(base_size = 12) +
+    theme_transparent_bg() +
     theme(legend.position = "right",
           axis.title = element_text(size = 12, face = "bold"),
           axis.text  = element_text(color = "black"))
@@ -1399,6 +1406,7 @@ build_nal_probbars <- function(res, proj, mouse_ids) {
     labs(x = "NAL mouse (ordered by latent score)",
          y = "Predicted probability") +
     theme_classic(base_size = 12) +
+    theme_transparent_bg() +
     theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 8),
           axis.title  = element_text(size = 12, face = "bold"))
 }

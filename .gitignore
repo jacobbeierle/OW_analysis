@@ -1,6 +1,9 @@
-results/preprint_figures/
+results/figures/
 src/Legacy/
 master_NF_assesment/
 .claude/
-Archived_results_prePR/
-OW_pose_checks/
+Rplots.pdf
+.Rhistory
+.RData
+.Rproj.user/
+METHODS_*.md

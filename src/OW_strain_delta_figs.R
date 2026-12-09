@@ -71,7 +71,7 @@ p2 <- data.nextflow_delta %>%
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
 
 pdf("results/preprint_figures/strain_deltas/strain_pheno_max_var_survey_facet.pdf",
-    width = 20, height = 70)
+    width = 20, height = 70, bg = "transparent")
 print(p2)
 dev.off()
 
@@ -111,7 +111,7 @@ p2 <- data.nextflow_delta %>%
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
 
 pdf("results/preprint_figures/strain_deltas/strain_pheno_consistent_pheno_survey_facet.pdf",
-    width = 20, height = 70)
+    width = 20, height = 70, bg = "transparent")
 print(p2)
 dev.off()
 
@@ -310,6 +310,220 @@ write_latex_table(delta_stats_table,
                   resizebox     = TRUE)
 
 
+# =============================================================================
+# Heritability of Δ Phenotypes
+# =============================================================================
+
+# Broad-sense heritability (H²) of the six Δ phenotypes above: the share of
+# variance in the withdrawal response explained by strain. Mice within an
+# inbred strain are genetically identical, so between-strain variance estimates
+# genetic variance (V_G) and within-strain variance estimates everything else
+# (V_E). H² = V_G / (V_G + V_E). All 8 strains are used.
+#
+#Only 34 of 115 mice were recorded at both baseline and
+# withdrawal, and AKR/J, BALB/cJ and C57BL/6J have no paired mice at all
+# (results/preprint_figures/treatment_summary.csv). The completed delta file
+# fills each missing session with the strain x tx median
+# (complete_and_impute(), OW_imputation_sPCA_LDA.R). For those mice the delta
+# carries the variance of one session instead of two.
+# So two estimators are reported for each phenotype:
+#   A. Linear mixed model (LMM) on observed sessions (PRIMARY). Fitted to
+#      all_mice_imputed.csv, which contains only sessions that were actually
+#      recorded. The strain random slope on withdrawal gives V_G(Δ), and the
+#      within-mouse residual gives V_E(Δ). See fit_h2_delta_mixed() in utils.R
+#      §11 for the model and the derivation of V_E(Δ) = 2σ²_residual. In the
+#      same simulation it recovered true H² = 0.20 / 0.50 as 0.18 / 0.48.
+#   B. ICC (intraclass correlation coefficient) on the completed deltas. These
+#      are the values plotted in the figure. Biased upward, as above.
+#
+# Each row also carries a 95% parametric-bootstrap CI for H² and a
+# boundary-corrected LRT p-value for V_G > 0.
+#
+# Locomotion is left in cm: H² does not depend on units.
+
+# Bootstrap replicates per fit. 6 phenotypes x 2 estimators x 1000 refits
+# takes a few minutes. Set to 0 to skip the CIs while iterating.
+h2_boot_nsim <- 1000L
+
+# Same phenotype list and order as the Kruskal-Wallis table, so the two tables
+# cannot drift apart.
+h2_phenotypes <- names(kw_results)
+
+# Display labels, matching the y-axis titles of the figure panels.
+h2_labels <- c(
+  bin_sum_30_jumping_bout_behavior            = "Jumping bouts",
+  bin_sum_30_freezing_time_secs               = "Freezing time",
+  bin_sum_30_locomotion_distance_cm_threshold = "Locomotion",
+  bin_sum_30_sap_bout_behavior                = "Stretch attend bouts",
+  bin_sum_30_wall_facing_time_secs            = "Wall facing",
+  bin_sum_30_rearing_supported_bout_behavior  = "Supported rearing bouts"
+)
+
+h2_estimators <- c(
+  A = "LMM, observed sessions",
+  B = "ICC, completed deltas"
+)
+
+# Mice recorded in BOTH sessions. Their deltas involve no synthetic values.
+# Used only for the estimator-A diagnostic below.
+h2_paired_ids <- data.nextflow %>%
+  group_by(mouse_id) %>%
+  filter(n_distinct(tx) == 2) %>%
+  pull(mouse_id) %>%
+  unique()
+
+data.nextflow_delta.paired <- data.nextflow_delta %>%
+  filter(mouse_id %in% h2_paired_ids)
+
+# Diagnostic for estimator A. Its V_E(Δ) comes ONLY from within-mouse
+# differences in the paired mice. If most paired mice show exactly the same
+# value in both sessions (a floor effect: e.g. 0 jumps at baseline and at
+# withdrawal), σ²_residual collapses toward 0 and H² is pushed toward 1 whatever
+# the real within-strain variance is. This is a problem with the data, not with
+# the estimator. Rows where more than half of the paired deltas are exactly 0
+# are flagged instead of reported at face value.
+h2_paired_zero_frac <- vapply(h2_phenotypes, function(p) {
+  mean(data.nextflow_delta.paired[[p]] == 0)
+}, numeric(1))
+
+h2_table <- map_dfr(h2_phenotypes, function(p) {
+  bind_rows(
+    fit_h2_delta_mixed(data.nextflow, p, nsim = h2_boot_nsim) %>%
+      mutate(Estimator = h2_estimators[["A"]],
+             note = if (h2_paired_zero_frac[[p]] > 0.5)
+               sprintf("Unreliable: %.0f%% of paired deltas are 0, so residual variance is not identified",
+                       100 * h2_paired_zero_frac[[p]])
+             else ""),
+    fit_h2_icc(data.nextflow_delta, p, nsim = h2_boot_nsim) %>%
+      mutate(Estimator = h2_estimators[["B"]],
+             note = "Upward-biased: imputed sessions shrink within-strain variance")
+  ) %>%
+    mutate(Phenotype = p, .before = 1)
+}) %>%
+  relocate(Estimator, .after = Phenotype)
+
+write_csv(h2_table, "results/preprint_figures/tables/delta_phenotype_heritability.csv")
+
+# --- Same table as copy-paste ready LaTeX (utils.R §10) ---
+
+# H² and its CI share one cell ("0.56 [0.31, 0.79]"). The variance components
+# stay in the CSV only: they are in each phenotype's own units, so they cannot
+# be compared down the column. A singular fit means V_G = 0, which shows as an
+# H² of 0, not as a missing value.
+h2_latex <- h2_table %>%
+  transmute(
+    Phenotype = h2_labels[Phenotype],
+    Estimator,
+    n_strains,
+    n_mice,
+    H2_ci = if (h2_boot_nsim > 0)
+      sprintf("%s [%s, %s]", latex_round(H2, 2, FALSE),
+              latex_round(H2_lo, 2, FALSE), latex_round(H2_hi, 2, FALSE))
+    else latex_round(H2, 2, FALSE),
+    # Mark unreliable rows rather than drop them, so the table stays complete.
+    H2_ci = ifelse(grepl("^Unreliable", note), paste0(H2_ci, "$^\\dagger$"), H2_ci),
+    p_strain
+  )
+
+write_latex_table(h2_latex,
+                  "results/preprint_figures/tables/delta_phenotype_heritability.txt",
+                  caption = paste(
+                    "Broad-sense heritability ($H^2$) of withdrawal $\\Delta$ phenotypes.",
+                    "The linear mixed model (LMM) is fitted to observed sessions only and is the primary estimate.",
+                    "The ICC on completed deltas uses the plotted values but is biased upward,",
+                    "because sessions imputed for unpaired mice shrink within-strain variance.",
+                    "Brackets: 95\\% parametric-bootstrap CI.",
+                    "$p$: boundary-corrected LRT for $V_G > 0$.",
+                    "$^\\dagger$Not estimable: most paired mice score identically in both sessions."),
+                  label         = "tab:h2",
+                  header_labels = c(
+                    Phenotype = "Phenotype",
+                    Estimator = "Estimator",
+                    n_strains = "Strains",
+                    n_mice    = "Mice",
+                    H2_ci     = "$H^2$ [95\\% CI]",
+                    p_strain  = "$p$"
+                  ),
+                  col_format = list(
+                    # The table is pre-formatted LaTeX; skip escaping so the
+                    # dagger survives.
+                    H2_ci     = identity,
+                    p_strain  = latex_sci
+                  ),
+                  align     = "llcccc",
+                  resizebox = TRUE)
+
+# --- Figure: H² ± 95% CI per phenotype, mixed model vs completed-delta ICC ---
+
+# Jumping is left out of the figure (it stays in the table). Its LMM H² is not
+# estimable (see the diagnostic above), and the trait is essentially
+# C57BL/6J-only, so it is discussed in the text instead of plotted. The figure
+# shows the primary estimate (A) next to the ICC on the plotted values (B),
+# which shows the upward bias from the imputed sessions.
+h2_fig_phenotypes <- setdiff(h2_phenotypes, "bin_sum_30_jumping_bout_behavior")
+h2_fig_estimators <- h2_estimators
+
+h2_fig_data <- h2_table %>%
+  filter(Phenotype %in% h2_fig_phenotypes)
+
+# Phenotypes ordered by the primary estimate (A), so the most heritable
+# responses sit at the top.
+h2_order <- h2_fig_data %>%
+  filter(Estimator == h2_estimators[["A"]]) %>%
+  arrange(H2) %>%
+  pull(Phenotype)
+
+# Figure-only labels: the two longest names break before "bouts" onto a
+# second line, so the y-axis text takes less width. The table keeps the
+# one-line h2_labels.
+h2_fig_labels <- sub(" bouts$", "\nbouts", h2_labels)
+names(h2_fig_labels) <- names(h2_labels)
+
+h2_plot <- h2_fig_data %>%
+  mutate(
+    Phenotype = factor(h2_fig_labels[Phenotype], levels = h2_fig_labels[h2_order]),
+    # Reversed levels: position_dodge stacks the first level at the bottom,
+    # so this puts the primary estimate (A) above B in every row.
+    Estimator = factor(Estimator, levels = rev(h2_fig_estimators))
+  ) %>%
+  ggplot(aes(x = H2, y = Phenotype, colour = Estimator)) +
+  # Heritability cannot be negative, so 0 is a hard floor and gets a solid
+  # line. With no left expansion on the x scale it coincides with the left
+  # edge of the panel.
+  geom_vline(xintercept = 0, colour = "black", linewidth = 0.5) +
+  geom_pointrange(aes(xmin = H2_lo, xmax = H2_hi),
+                  position = position_dodge(width = 0.6),
+                  # shape 18 = filled diamond. It draws smaller than the
+                  # default circle (16), so size is raised to keep it legible.
+                  shape = 18, size = 0.8, linewidth = 1) +
+  # Navy (LMM) and light grey (ICC) avoid every strain colour (Dark2 has no
+  # blue) and the green used for locomotion elsewhere. The light grey also
+  # stays clear of the NOD/ShiLtJ strain grey (#666666).
+  scale_colour_manual(values = setNames(c("#08306B", "#BDBDBD"), h2_fig_estimators),
+                      # unname(): ggplot uses the names of a named breaks
+                      # vector as legend labels, which would print "A" / "B".
+                      breaks = unname(h2_fig_estimators),
+                      # Short legend labels to fit beside a 1.25 in panel. The
+                      # full estimator names stay in the table and the caption.
+                      # LMM = linear mixed model (estimator A).
+                      labels = c("LMM", "ICC")) +
+  # Three breaks only: five would collide on a 1.25 in wide panel.
+  scale_x_continuous(limits = c(0, 1), breaks = c(0, 0.5, 1),
+                     labels = c("0", "0.5", "1"),
+                     expand = expansion(mult = c(0, 0.04))) +
+  # clip = "off" so a point or CI that ends at exactly 0 is drawn whole and
+  # not cut in half by the panel edge.
+  coord_cartesian(clip = "off") +
+  labs(x = expression(bold(H^2)), y = NULL) +
+  theme_heritability()
+
+# Same panel size as the plot_delta() panels (1.25 x 2.5 in), so it lines up
+# with them in the figure layout.
+print_fixed_panel_size(h2_plot,
+                       "results/preprint_figures/strain_deltas/delta_heritability.pdf",
+                       width = 1.25, height = 2.5)
+
+
 
 # =============================================================================
 # Publication Figures: Individual Feature Plots
@@ -333,7 +547,9 @@ plot_baseline <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width 
     stat_summary(geom = "col") +
     geom_jitter(height = 0, width = 0.15, alpha = .3) +
     stat_summary(geom = "errorbar", width = 0.5) +
-    labs(y = bquote(bold(~ .(yaxis_lab))),
+    # Plain string, not bquote(): plotmath cannot render the "\n" line break.
+    # theme_strain_deltas() already makes axis titles bold.
+    labs(y = yaxis_lab,
          x = NULL) +
     scale_fill_manual(values = strain_delta.colors) +
     theme_strain_deltas() +
@@ -351,5 +567,5 @@ data.nextflow.loco <- data.nextflow %>%
 # --- Generate one PDF per selected phenotype ---
 
 #locomotion
-plot_baseline(data.nextflow.loco |> filter(tx == "Naive"), "bin_sum_30_locomotion_distance_cm_threshold", "Locomotion (m)")
+plot_baseline(data.nextflow.loco |> filter(tx == "Naive"), "bin_sum_30_locomotion_distance_cm_threshold", "Baseline\nLocomotion (m)")
 

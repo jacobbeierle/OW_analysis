@@ -148,7 +148,9 @@ Reads the pooled delta dataset (`all_mouse_imputed_completed_deltas.csv`). Ident
 top 100 most variable and most directionally consistent features across strains (using
 `select_consistent_features`). Outputs large survey PDFs for manual feature selection, then
 generates fixed-panel publication figures for the 6 features selected for the paper.
-Includes Kruskal-Wallis strain-effect tests for each.
+Includes Kruskal-Wallis strain-effect tests for each, and broad-sense heritability (H²) of
+each delta from two estimators: a linear mixed model on observed sessions (primary) and an ICC
+on the completed deltas (see `src/README.md`).
 
 ### `src/create_summary_table.R` — Manuscript summary tables
 
@@ -185,6 +187,7 @@ Contains:
 | 8. Statistical Utilities | `bootstrap_rps_skill` — paired bootstrap CI for the RPS skill score |
 | 9. Visualization Utilities | `plot_or_latent_diagram` — CLM latent variable threshold diagram |
 | 10. LaTeX Table Export | `write_latex_table` and helpers — turns a data frame into a copy-paste-ready booktabs table; used by `OW_strain_delta_figs.R` and `create_summary_table.R` |
+| 11. Heritability | `fit_h2_icc`, `fit_h2_delta_mixed` — broad-sense H² across inbred strains (lme4, REML) with parametric-bootstrap CIs and boundary-corrected LRTs; used by `OW_strain_delta_figs.R` |
 
 ---
 

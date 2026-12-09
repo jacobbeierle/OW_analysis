@@ -6,7 +6,8 @@
 #
 # Scripts that source this file and the sections they rely on:
 #   OW_strain_delta_figs.R    — §1 palettes, §2 themes, §3 plot export,
-#                               §5 feature selection, §10 LaTeX export
+#                               §5 feature selection, §10 LaTeX export,
+#                               §11 heritability
 #   OW_imputation_sPCA_LDA.R  — §1 palettes, §2 themes, §3 plot export,
 #                               §4 imputation, §6 dimensionality reduction,
 #                               §7 cross-validation
@@ -27,6 +28,7 @@
 #   8. Statistical Utilities
 #   9. Visualization Utilities
 #  10. LaTeX Table Export
+#  11. Heritability
 
 # =============================================================================
 # 0. Setting shared parameters
@@ -112,7 +114,7 @@ dose_response_strain_shapes <- c(
 
 # =============================================================================
 # 2. Theme Functions
-#    Used by: OW_strain_delta_figs.R  — theme_strain_deltas
+#    Used by: OW_strain_delta_figs.R  — theme_strain_deltas, theme_heritability
 #             OW_imputation_sPCA_LDA.R — theme_strain_deltas, theme_sPCA,
 #                                        theme_sPLSDA
 #             OW_dose_response.R       — theme_strain_deltas, theme_sPCA,
@@ -155,7 +157,7 @@ theme_strain_deltas <- function(base_size = 11, base_family = "") {
       axis.title.y = ggplot2::element_text(vjust = -1),
 
       # Plot styling
-      plot.background = ggplot2::element_rect(fill = "white", color = NA),
+      plot.background = ggplot2::element_rect(fill = NA, color = NA),
       plot.title = ggplot2::element_text(face = "bold", size = ggplot2::rel(1.2), hjust = 0.5),
       plot.margin = ggplot2::margin(10, 10, 10, 10)
     )
@@ -191,7 +193,7 @@ theme_sPCA <- function(base_size = 11, base_family = "") {
       axis.title = ggplot2::element_text(color = "black", size = ggplot2::rel(1.5), face = "bold"),
 
       # Plot styling
-      plot.background = ggplot2::element_rect(fill = "white", color = NA),
+      plot.background = ggplot2::element_rect(fill = NA, color = NA),
       plot.title = ggplot2::element_text(face = "bold", size = ggplot2::rel(1.2), hjust = 0.5),
       plot.margin = ggplot2::margin(10, 10, 10, 10)
     )
@@ -226,10 +228,78 @@ theme_sPLSDA <- function(base_size = 11, base_family = "") {
       axis.title = ggplot2::element_text(color = "black", size = ggplot2::rel(1.8), face = "bold"),
 
       # Plot styling
-      plot.background = ggplot2::element_rect(fill = "white", color = NA),
+      plot.background = ggplot2::element_rect(fill = NA, color = NA),
       plot.title = ggplot2::element_text(face = "bold", size = ggplot2::rel(1.2), hjust = 0.5),
       plot.margin = ggplot2::margin(10, 10, 10, 10)
     )
+}
+
+#' ggplot2 Theme for Heritability Forest Plots
+#'
+#' Horizontal point-range plot of H^2 with 95% CIs, one row per phenotype and
+#' one colour per estimator. Shares the panel and axis styling of
+#' \code{theme_strain_deltas()} and \code{theme_sPCA()}: white panel, black
+#' border, no grid, no ticks, black tick labels and bold axis titles. Unlike
+#' \code{theme_strain_deltas()}, it keeps the y tick labels horizontal,
+#' because they are phenotype names rather than numbers. The legend sits to the
+#' right of the panel with one key per line, so the panel keeps the same
+#' height as the 1.25 x 2.5 in delta bar panels beside it.
+#'
+#' Pair it with \code{scale_x_continuous(limits = c(0, 1),
+#' expand = expansion(mult = c(0, 0.04)))}. With no left expansion, the left
+#' panel border falls exactly at H^2 = 0, which is the lower bound of
+#' heritability.
+#'
+#' @param base_size Numeric. Base font size in points. Default 11.
+#' @param base_family Character. Base font family. Default \code{""} (device default).
+#'
+#' @return A \code{ggplot2} theme object.
+#'
+#' @seealso \code{\link{theme_strain_deltas}}, \code{\link{theme_sPCA}}
+#' @export
+theme_heritability <- function(base_size = 11, base_family = "") {
+  ggplot2::theme_minimal(base_size = base_size, base_family = base_family) +
+    ggplot2::theme(
+      # Legend right of the panel, one estimator per line, no box
+      legend.position   = "right",
+      legend.direction  = "vertical",
+      legend.title      = ggplot2::element_blank(),
+      legend.text       = ggplot2::element_text(color = "black", size = ggplot2::rel(1.0)),
+      legend.background = ggplot2::element_rect(fill = NA, color = NA),
+      legend.margin     = ggplot2::margin(0, 0, 0, 0),
+      # Default gap between panel and legend is ~11 pt; 3 pt keeps the legend
+      # close to the panel so the figure takes less width.
+      legend.box.spacing = ggplot2::unit(3, "pt"),
+
+      # Panel styling - clean and minimal
+      panel.grid.major = ggplot2::element_blank(),
+      panel.grid.minor = ggplot2::element_blank(),
+      panel.background = ggplot2::element_rect(fill = "white", color = NA),
+      panel.border = ggplot2::element_rect(fill = NA, color = "black", linewidth = 0.5),
+
+      # Axis styling - no ticks; horizontal phenotype labels on y
+      axis.line = ggplot2::element_blank(),
+      axis.ticks = ggplot2::element_blank(),
+      axis.text = ggplot2::element_text(color = "black", size = ggplot2::rel(1.1)),
+      axis.title = ggplot2::element_text(color = "black", size = ggplot2::rel(1.3), face = "bold"),
+
+      # Plot styling
+      plot.background = ggplot2::element_rect(fill = NA, color = NA),
+      plot.title = ggplot2::element_text(face = "bold", size = ggplot2::rel(1.2), hjust = 0.5),
+      plot.margin = ggplot2::margin(10, 10, 10, 10)
+    )
+}
+
+
+# Transparent page and legend box. Append to any theme that is not built on
+# theme_strain_deltas/sPCA/sPLSDA (e.g. theme_classic, whose plot.background is
+# white) so the exported PDF is transparent while the panel stays as the base
+# theme draws it.
+theme_transparent_bg <- function() {
+  ggplot2::theme(
+    plot.background   = ggplot2::element_rect(fill = NA, color = NA),
+    legend.background = ggplot2::element_rect(fill = NA, color = NA)
+  )
 }
 
 
@@ -2892,7 +2962,10 @@ sPLSDA_by_group <- function(df,
       ggplot2::labs(x = "Loading", y = "Feature") +
       ggplot2::theme(axis.text.y  = ggplot2::element_text(size = label_size),
                      axis.title.x = ggplot2::element_text(size = 14),
-                     axis.title.y = ggplot2::element_text(size = 14))
+                     axis.title.y = ggplot2::element_text(size = 14),
+                     # Transparent page and legend box; the panel stays white.
+                     plot.background   = ggplot2::element_rect(fill = NA, color = NA),
+                     legend.background = ggplot2::element_rect(fill = NA, color = NA))
 
     splsda_loading_panel_heights[[comp]] <- panel_height
   }
@@ -4019,6 +4092,7 @@ loocv <- function(model, reference_group, beta = 1) {
       y = "Predicted"
     ) +
     ggplot2::theme_minimal(base_size = 20) +
+    theme_transparent_bg() +
     ggplot2::theme(
       legend.position = "none",
       panel.grid      = ggplot2::element_blank(),
@@ -4589,6 +4663,7 @@ kfold_splsda <- function(splsda_fit, reference_group, group = NULL, k_folds = 10
       y = "Predicted"
     ) +
     ggplot2::theme_minimal(base_size = 20) +
+    theme_transparent_bg() +
     ggplot2::theme(
       legend.position = "none",
       panel.grid      = ggplot2::element_blank(),
@@ -4756,6 +4831,7 @@ loocv_multiclass <- function(model, reference_group, ncomp = 2, beta = 1) {
       y = "Predicted"
     ) +
     ggplot2::theme_minimal(base_size = 20) +
+    theme_transparent_bg() +
     ggplot2::theme(
       legend.position = "none",
       panel.grid      = ggplot2::element_blank(),
@@ -4951,6 +5027,7 @@ plot_or_latent_diagram <- function(res, n_pts = 400L, x_pad = 1.5, bw = 1) {
     ggplot2::labs(x = NULL,
                   y = "Density") +
     ggplot2::theme_classic(base_size = 12) +
+    theme_transparent_bg() +
     ggplot2::theme(
       legend.position = "right",
       axis.title      = ggplot2::element_text(size = 12, face = "bold"),
@@ -5229,4 +5306,283 @@ write_latex_table <- function(df, file, ...) {
   dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
   writeLines(lines, file)
   invisible(lines)
+}
+
+
+# =============================================================================
+# 11. Heritability
+#     Used by: OW_strain_delta_figs.R
+#
+# Broad-sense heritability (H^2) across a panel of inbred strains. Mice within
+# an inbred strain are genetically identical, so variance BETWEEN strain means
+# estimates genetic variance (V_G) and variance WITHIN a strain estimates
+# environmental/residual variance (V_E). H^2 = V_G / (V_G + V_E).
+#
+# Two estimators:
+#   fit_h2_icc()          -- intraclass correlation coefficient (ICC) of a
+#                            single per-mouse outcome (e.g. a delta score).
+#   fit_h2_delta_mixed()  -- H^2 of the withdrawal-minus-baseline change,
+#                            estimated from the raw baseline and withdrawal
+#                            sessions without first forming per-mouse deltas.
+#                            Use this when many mice were recorded in only one
+#                            session (see the function's notes).
+#
+# Both fit by REML with lme4 and return the same one-row tibble, so their rows
+# can be bound into one table.
+# =============================================================================
+
+#' Boundary-Corrected Likelihood-Ratio Test for a Variance Component
+#'
+#' Tests H0: V_G = 0. A variance cannot be negative, so under H0 the true
+#' value sits on the edge of the parameter space and the usual chi-squared
+#' reference is wrong (too conservative). The correct null is a 50:50 mixture
+#' of chi-squared distributions with \code{df_drop - 1} and \code{df_drop}
+#' degrees of freedom (Self & Liang 1987; Stram & Lee 1994):
+#'   \itemize{
+#'     \item drop one variance (df_drop = 1): 0.5*chi2_0 + 0.5*chi2_1, i.e. the
+#'       naive p-value halved;
+#'     \item drop a slope variance plus its covariance with the intercept
+#'       (df_drop = 2): 0.5*chi2_1 + 0.5*chi2_2.
+#'   }
+#' Both models must have identical fixed effects, because the comparison uses
+#' REML log-likelihoods and those are only comparable when the fixed effects
+#' match.
+#'
+#' @param ll_full,ll_reduced REML log-likelihoods of the full and reduced model.
+#' @param df_drop Integer. Number of covariance parameters removed (1 or 2).
+#' @return p-value.
+#' @keywords internal
+.h2_boundary_lrt <- function(ll_full, ll_reduced, df_drop) {
+  stat <- max(0, 2 * (as.numeric(ll_full) - as.numeric(ll_reduced)))
+  p_hi <- stats::pchisq(stat, df = df_drop, lower.tail = FALSE)
+  # chi2_0 is a point mass at zero, so its tail probability is 0 for stat > 0.
+  p_lo <- if (df_drop > 1) stats::pchisq(stat, df = df_drop - 1, lower.tail = FALSE) else 0
+  0.5 * p_hi + 0.5 * p_lo
+}
+
+#' Percentile Bootstrap CI for H^2 from a Fitted lme4 Model
+#'
+#' Parametric bootstrap: simulate \code{nsim} new data sets from the fitted
+#' model, with fresh random effects each time (\code{use.u = FALSE}). Refit
+#' each one and recompute H^2. This propagates uncertainty in the variance
+#' components, which is large with only 5-8 strains; Wald intervals on a
+#' variance near zero are not usable. Singular refits (V_G = 0, so H^2 = 0)
+#' are kept, because they are part of the sampling distribution. Dropping
+#' them would push the interval upward.
+#'
+#' @param fit A \code{merMod}.
+#' @param h2_fun Function(fit) -> numeric scalar H^2.
+#' @param nsim Integer. Bootstrap replicates.
+#' @param seed Integer. Passed to \code{bootMer()}.
+#' @param conf_level Numeric coverage. Default 0.95.
+#' @return Numeric length-2 vector (lower, upper); NA when nsim = 0.
+#' @keywords internal
+.h2_boot_ci <- function(fit, h2_fun, nsim, seed, conf_level = 0.95) {
+  if (nsim <= 0) return(c(NA_real_, NA_real_))
+  # Refits warn "boundary (singular) fit" whenever a replicate draws V_G ~ 0.
+  # That is expected here and not an error, so silence it.
+  bt <- suppressWarnings(suppressMessages(
+    lme4::bootMer(fit, FUN = h2_fun, nsim = nsim, seed = seed,
+                  type = "parametric", use.u = FALSE)
+  ))
+  a <- (1 - conf_level) / 2
+  stats::quantile(bt$t[, 1], probs = c(a, 1 - a), na.rm = TRUE, names = FALSE)
+}
+
+#' Broad-Sense Heritability as an Intraclass Correlation (ICC)
+#'
+#' Fits \code{y ~ 1 + (1 | strain)} by REML. The ICC is the share of total
+#' variance that lies between strains:
+#'
+#'   H^2 = sigma^2_strain / (sigma^2_strain + sigma^2_residual).
+#'
+#' REML gives the same estimate as the one-way ANOVA formula on balanced data,
+#' but unlike that formula it handles unequal strain sizes without the
+#' n_0 approximation, and it never returns a negative variance.
+#'
+#' The outcome is z-scored before fitting. H^2 does not depend on units, and
+#' z-scoring keeps lme4's optimiser well conditioned when a raw outcome is in
+#' the 10^4-10^5 range, as locomotion in cm is. Variance components are scaled
+#' back to the original units before they are returned.
+#'
+#' @param df Data frame, one row per mouse.
+#' @param outcome String. Column name of the outcome.
+#' @param group String. Grouping (strain) column. Default "strain".
+#' @param nsim Integer. Parametric bootstrap replicates for the CI. 0 skips it.
+#' @param seed Integer. Bootstrap seed. Default 42.
+#'
+#' @return One-row tibble: n_strains, n_mice, var_G, var_E, H2, H2_lo, H2_hi,
+#'   p_strain, singular, re_structure.
+#'
+#' @export
+fit_h2_icc <- function(df, outcome, group = "strain", nsim = 1000L, seed = 42L) {
+  d <- data.frame(y = df[[outcome]], g = factor(df[[group]]))
+  d <- d[stats::complete.cases(d), , drop = FALSE]
+  y_sd <- stats::sd(d$y)
+  d$y  <- (d$y - mean(d$y)) / y_sd
+
+  fit <- lme4::lmer(y ~ 1 + (1 | g), data = d, REML = TRUE)
+
+  h2_of <- function(m) {
+    vc <- as.data.frame(lme4::VarCorr(m))
+    vg <- vc$vcov[vc$grp == "g"]
+    ve <- vc$vcov[vc$grp == "Residual"]
+    vg / (vg + ve)
+  }
+  vc <- as.data.frame(lme4::VarCorr(fit))
+  vg <- vc$vcov[vc$grp == "g"]
+  ve <- vc$vcov[vc$grp == "Residual"]
+
+  # Reduced model: no strain term. An lm() REML log-likelihood is comparable to
+  # the lmer() one because the fixed effects (intercept only) are identical.
+  ll_red <- stats::logLik(stats::lm(y ~ 1, data = d), REML = TRUE)
+  p      <- .h2_boundary_lrt(stats::logLik(fit), ll_red, df_drop = 1)
+
+  ci <- .h2_boot_ci(fit, h2_of, nsim, seed)
+
+  tibble::tibble(
+    n_strains    = nlevels(droplevels(d$g)),
+    n_mice       = nrow(d),
+    var_G        = vg * y_sd^2,
+    var_E        = ve * y_sd^2,
+    H2           = vg / (vg + ve),
+    H2_lo        = ci[1],
+    H2_hi        = ci[2],
+    p_strain     = p,
+    singular     = lme4::isSingular(fit),
+    re_structure = "(1 | strain)"
+  )
+}
+
+#' Heritability of a Withdrawal Delta from Unpaired Session Data
+#'
+#' Estimates H^2 of the per-mouse change (withdrawal - baseline) WITHOUT first
+#' forming per-mouse deltas. Use this when many mice were recorded in only one
+#' session. Filling the missing session with a group median before subtracting
+#' takes away that session's variance, so within-strain variance shrinks and an
+#' ICC on such deltas is biased upward.
+#'
+#' Model, fitted by REML to every observed session (one row per mouse x session):
+#'
+#'   y ~ wd + sex + (1 + wd | strain) + (1 | mouse_id)
+#'
+#' \describe{
+#'   \item{\code{wd}}{0 = baseline (Naive), 1 = withdrawal. Its fixed effect is
+#'     the panel-average withdrawal response.}
+#'   \item{\code{sex}}{Fixed covariate. Sex is unevenly spread across strains
+#'     (e.g. NOD/ShiLtJ is all male), so leaving it out would let sex
+#'     differences inflate the strain variance.}
+#'   \item{\code{(1 | strain)}}{Strain differences in baseline level. Not the
+#'     target.}
+#'   \item{\code{(wd | strain)} slope}{Strain differences in the withdrawal
+#'     RESPONSE. Its variance, sigma^2_slope, is the genetic variance of the
+#'     delta: V_G(delta).}
+#'   \item{\code{(1 | mouse_id)}}{A mouse's own persistent offset, shared by
+#'     both of its sessions. It is identified only by mice recorded in both
+#'     sessions. Without it, the residual would absorb stable between-mouse
+#'     differences.}
+#' }
+#'
+#' Within-strain variance of a delta. A delta for mouse m is
+#'   (u_m + e_W) - (u_m + e_B) = e_W - e_B.
+#' The mouse offset u_m cancels and two independent residuals remain, so
+#'   V_E(delta) = 2 sigma^2_residual
+#' and
+#'   H^2(delta) = sigma^2_slope / (sigma^2_slope + 2 sigma^2_residual).
+#' This is the H^2 that a fully paired experiment would estimate.
+#'
+#' Random-effect structure fallback. With only 7-8 strains, the 2 x 2 strain
+#' covariance (intercept variance, slope variance, correlation) is often
+#' estimated at a boundary, such as a correlation of +/-1. When the correlated
+#' fit is singular, the model is refitted as \code{(1 + wd || strain)}, which
+#' drops the correlation. sigma^2_slope is still estimated, and the returned
+#' \code{re_structure} records which form was used.
+#'
+#' Significance. The model is compared with one that has no strain slope,
+#' \code{(1 | strain) + (1 | mouse_id)}, using the boundary-corrected LRT in
+#' \code{.h2_boundary_lrt()}. Dropping the slope removes two parameters
+#' (variance and correlation) in the correlated model, and one in the
+#' uncorrelated model.
+#'
+#' The outcome is z-scored before fitting (see \code{fit_h2_icc()}). var_G and
+#' var_E are returned in squared original units, with var_E = 2 sigma^2_residual.
+#'
+#' @param df Data frame, one row per mouse x session, with columns mouse_id,
+#'   strain, sex, tx and the outcome.
+#' @param outcome String. Outcome column name.
+#' @param baseline_level String. Value of \code{tx} that marks baseline.
+#'   Default "Naive".
+#' @param nsim,seed As in \code{fit_h2_icc()}.
+#'
+#' @return One-row tibble with the same columns as \code{fit_h2_icc()}.
+#'
+#' @export
+fit_h2_delta_mixed <- function(df, outcome, baseline_level = "Naive",
+                               nsim = 1000L, seed = 42L) {
+  d <- data.frame(
+    y        = df[[outcome]],
+    wd       = as.integer(df[["tx"]] != baseline_level),
+    sex      = factor(df[["sex"]]),
+    strain   = factor(df[["strain"]]),
+    mouse_id = factor(df[["mouse_id"]])
+  )
+  d <- d[stats::complete.cases(d), , drop = FALSE]
+  y_sd <- stats::sd(d$y)
+  d$y  <- (d$y - mean(d$y)) / y_sd
+
+  # bobyqa is more reliable than the default nloptwrap on these small
+  # random-slope problems. It returns the same optimum and has fewer spurious
+  # convergence warnings. The control is written inline in each call, not held
+  # in a local variable: bootMer() re-evaluates the call's control argument
+  # outside this function, where a local variable would not exist.
+  fit_corr <- function(dd) lme4::lmer(y ~ wd + sex + (1 + wd | strain) + (1 | mouse_id),
+                                      data = dd, REML = TRUE, control = lme4::lmerControl(optimizer = "bobyqa"))
+  fit_uncorr <- function(dd) lme4::lmer(y ~ wd + sex + (1 + wd || strain) + (1 | mouse_id),
+                                        data = dd, REML = TRUE, control = lme4::lmerControl(optimizer = "bobyqa"))
+
+  # A singular correlated fit is expected and handled by the fallback below,
+  # so its "boundary (singular) fit" message is not useful to the user.
+  fit <- suppressMessages(fit_corr(d))
+  re_structure <- "(1 + wd | strain) + (1 | mouse_id)"
+  df_drop <- 2
+  if (lme4::isSingular(fit)) {
+    fit <- fit_uncorr(d)
+    re_structure <- "(1 + wd || strain) + (1 | mouse_id)"
+    df_drop <- 1
+  }
+
+  # Pull sigma^2_slope and sigma^2_residual out of VarCorr. With the || form,
+  # lme4 names the slope term's group "strain.1", so match on the prefix.
+  comps <- function(m) {
+    vc <- as.data.frame(lme4::VarCorr(m))
+    c(slope = vc$vcov[grepl("^strain", vc$grp) & vc$var1 == "wd" & is.na(vc$var2)],
+      resid = vc$vcov[vc$grp == "Residual"])
+  }
+  h2_of <- function(m) {
+    v <- comps(m)
+    v[["slope"]] / (v[["slope"]] + 2 * v[["resid"]])
+  }
+  v  <- comps(fit)
+  vg <- v[["slope"]]
+  ve <- 2 * v[["resid"]]
+
+  # Reduced model: same fixed effects, no strain slope.
+  red <- lme4::lmer(y ~ wd + sex + (1 | strain) + (1 | mouse_id),
+                    data = d, REML = TRUE, control = lme4::lmerControl(optimizer = "bobyqa"))
+  p   <- .h2_boundary_lrt(stats::logLik(fit), stats::logLik(red), df_drop = df_drop)
+
+  ci <- .h2_boot_ci(fit, h2_of, nsim, seed)
+
+  tibble::tibble(
+    n_strains    = nlevels(droplevels(d$strain)),
+    n_mice       = nlevels(droplevels(d$mouse_id)),
+    var_G        = vg * y_sd^2,
+    var_E        = ve * y_sd^2,
+    H2           = vg / (vg + ve),
+    H2_lo        = ci[1],
+    H2_hi        = ci[2],
+    p_strain     = p,
+    singular     = lme4::isSingular(fit),
+    re_structure = re_structure
+  )
 }

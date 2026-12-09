@@ -748,13 +748,36 @@ per-column formatters — `latex_sci` for p-values, `latex_round` for χ² and d
 that trims `"Kruskal-Wallis rank sum test"` down to `"Kruskal-Wallis"`. `resizebox = TRUE`
 because the phenotype names make the table wider than the text block.
 
+#### 4. Heritability of Δ phenotypes
+
+Broad-sense heritability (H² = V_G / (V_G + V_E)) of the same six phenotypes, in all 8
+strains, using the `utils.R` §11 helpers. Only 34 of 115 mice were recorded in both sessions,
+and AKR/J, BALB/cJ and C57BL/6J have no paired mice. The completed deltas fill each missing
+session with a strain × tx median, which shrinks within-strain variance, so an ICC on them is
+biased upward. Two estimators are therefore reported per phenotype:
+
+| Estimator | Data | Notes |
+|---|---|---|
+| A. Linear mixed model, LMM (primary) | `all_mice_imputed.csv`, observed sessions only | `y ~ wd + sex + (1 + wd \| strain) + (1 \| mouse_id)`; H² = σ²_slope / (σ²_slope + 2σ²_resid). Falls back to `\|\|` when the correlated fit is singular |
+| B. ICC, completed deltas | the plotted values | Upward-biased |
+
+A simulation on this exact design (true H² = 0.20 / 0.50) gave median estimates of
+A = 0.18 / 0.48 and B = 0.25 / 0.50. Each row also reports a 95% parametric-bootstrap
+CI (`h2_boot_nsim`, default 1000; set to 0 to skip), and a boundary-corrected LRT p for
+V_G > 0. Estimator A takes its residual variance only from within-mouse differences in
+paired mice. When more than half of the paired deltas are exactly 0 (a floor effect, e.g.
+jumping), that variance is not identified, and the row is flagged "Unreliable" instead of
+being reported at face value.
+
 **Outputs**
 
 - `results/preprint_figures/strain_deltas/` — the two 20 × 70 in survey facet PDFs, plus
-  `<feature>.pdf`, `<feature>_nojitter.pdf` for each of the six phenotypes, and
-  `<feature>_baseline_behavior.pdf` for baseline locomotion
-- `results/preprint_figures/tables/` — `delta_phenotype_stats.csv` and
-  `delta_phenotype_stats.txt` (LaTeX)
+  `<feature>.pdf`, `<feature>_nojitter.pdf` for each of the six phenotypes,
+  `<feature>_baseline_behavior.pdf` for baseline locomotion, and `delta_heritability.pdf`
+  (H² ± 95% CI for estimators A and B; jumping appears only in the table; styled
+  by `theme_heritability()`)
+- `results/preprint_figures/tables/` — `delta_phenotype_stats.csv` / `.txt` (LaTeX) and
+  `delta_phenotype_heritability.csv` / `.txt` (LaTeX)
 
 ---
 
