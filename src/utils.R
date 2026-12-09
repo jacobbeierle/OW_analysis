@@ -6,14 +6,14 @@
 #
 # Scripts that source this file and the sections they rely on:
 #   OW_strain_delta_figs.R    — §1 palettes, §2 themes, §3 plot export,
-#                               §5 feature selection, §10 LaTeX export,
-#                               §11 heritability
+#                               §4 imputation, §5 feature selection,
+#                               §10 LaTeX export, §11 heritability
 #   OW_imputation_sPCA_LDA.R  — §1 palettes, §2 themes, §3 plot export,
 #                               §4 imputation, §6 dimensionality reduction,
 #                               §7 cross-validation
 #   OW_dose_response.R        — §1 palettes, §2 themes, §3 plot export,
-#                               §4 imputation, §6 dimensionality reduction,
-#                               §7 cross-validation, §8 statistical utilities,
+#                               §4 imputation, §7 cross-validation,
+#                               §8 statistical utilities,
 #                               §9 visualization utilities
 #   create_summary_table.R    — §10 LaTeX export
 #
@@ -66,7 +66,7 @@ withdrawal_colors <- c(
 )
 
 # Four-group dose-response palette (Baseline, Acute, Low chronic, High chronic).
-# Used in OW_dose_response.R for 3-dose/4-strain sPCA, sPLS-DA, and OR score plots.
+# Used in OW_dose_response.R for the ordinal-regression score plots.
 withdrawal_dose_response_colors <- c(
   "Naive"        = "#2C5F8D",
   "Acute"        = "#C47A2B",
@@ -74,51 +74,26 @@ withdrawal_dose_response_colors <- c(
   "20-100_2/day" = "#32093B"
 )
 
-# C57BL/6J-only 3-dose palette (Baseline, Acute, Low chronic).
-# Used in OW_dose_response.R for the B6J acute + low-chronic dose design.
-B6J_withdrawal_dose_response_colors <- c(
-  "Naive"       = "#2C5F8D",
-  "Acute"       = "#7AB648",
-  "10-50_1/day" = "#C84630"
-)
-
-# Nine-strain palette (RColorBrewer Dark2 extended with 2 greys).
+# Strain palette: RColorBrewer Dark2 covers the 8 strains; the 2 appended greys
+# are unused spares left from before SWR/J was dropped.
 # Used in OW_strain_delta_figs.R for per-strain bar plots and in
-# OW_imputation_sPCA_LDA.R for delta-value sPCA scatter plots.
+# OW_imputation_sPCA_LDA.R for strain-coloured sPCA and sPLS-DA scatter plots.
 strain_delta.colors <- RColorBrewer::brewer.pal(8, "Dark2") %>% c("#9E9E9E", "#545454")
 
 # Green gradient (light → dark) mapped to continuous baseline locomotion score.
 # Used in OW_imputation_sPCA_LDA.R for the delta sPCA plot coloured by locomotion.
 strain_delta_loco.colors <- RColorBrewer::brewer.pal(9, "Greens")[4:9]
 
-# Two-level activity-group palette (Low / High baseline locomotion).
-# Used in OW_imputation_sPCA_LDA.R for the delta sPLS-DA scatter plot.
-strain_delta_loco_sPLSDA.colors <- c(
-  "Low"  = "#74C476",
-  "High" = "#00441B"
-)
-
 # Point shape mapping for treatment condition (Withdrawal = ×, Naive = filled circle).
 # Used in OW_imputation_sPCA_LDA.R for the all-mice sPLS-DA with tx shape + strain colour.
 tx_shapes <- c("10-50_1/day" = 4, "Naive" = 21)
-
-# Point shape mapping for the four strains in the multi-strain dose-response design.
-# Used in OW_dose_response.R sPCA and sPLS-DA scatter plots.
-dose_response_strain_shapes <- c(
-  "129S1/SvImJ" = 23,
-  "BALB/cJ"     = 25,
-  "C57BL/6J"    = 21,
-  "DBA/2J"      = 8
-)
 
 
 # =============================================================================
 # 2. Theme Functions
 #    Used by: OW_strain_delta_figs.R  — theme_strain_deltas, theme_heritability
-#             OW_imputation_sPCA_LDA.R — theme_strain_deltas, theme_sPCA,
-#                                        theme_sPLSDA
-#             OW_dose_response.R       — theme_strain_deltas, theme_sPCA,
-#                                        theme_sPLSDA
+#             OW_imputation_sPCA_LDA.R — theme_sPCA, theme_sPLSDA (via §6)
+#             OW_dose_response.R       — theme_strain_deltas, theme_transparent_bg
 # =============================================================================
 
 #' ggplot2 Theme for Strain Delta Bar Plots
@@ -450,7 +425,8 @@ print_fixed_panel_size_grid <- function(plots, filename,
 
 # =============================================================================
 # 4. Data Quality & Imputation
-#    Used by: OW_imputation_sPCA_LDA.R, OW_dose_response.R
+#    Used by: OW_imputation_sPCA_LDA.R, OW_dose_response.R,
+#             OW_strain_delta_figs.R
 #
 #    Intended call order:
 #      make_na_summary()                  — compute per-feature missingness
@@ -554,7 +530,7 @@ make_na_summary <- function(df, by_strain = FALSE){
 #'     \code{\link{make_na_summary}} rounds \code{pct_na} to one decimal place.
 #' }
 #'
-#' Both thresholds are defined once at the top of each analysis script as
+#' Both thresholds are defined once in §0 of this file as
 #' \code{na.max.pct.missing} and \code{na.min.observations}, and passed here by
 #' name. Pass them as scalars: handing a two-element vector to
 #' \code{perc_missing} silently recycles it across the summary rows, testing
@@ -777,7 +753,7 @@ select_consistent_features <- function(df, zero_tolerance = 0.05) {
 
 # =============================================================================
 # 6. Dimensionality Reduction (sPCA / sPLS-DA)
-#    Used by: OW_imputation_sPCA_LDA.R, OW_dose_response.R
+#    Used by: OW_imputation_sPCA_LDA.R
 #
 #    tune_spca_model() — EXPENSIVE. Searches keepX per component up to K_max
 #                        and records each component's CV reproducibility (§6a)
@@ -795,7 +771,7 @@ select_consistent_features <- function(df, zero_tolerance = 0.05) {
 #    The component count is decided by a per-model SIGNIFICANCE TEST, not a flat
 #    threshold: cor_mean is abs(cor(...)), so its value under no reproducibility
 #    is E|r|, which depends on test-fold size and runs from 0.14 to 0.61 across
-#    these models. Three primitives do the deciding, and everything else --
+#    these models. Four primitives do the deciding, and everything else --
 #    fitting, provenance, every figure -- consumes them and derives nothing:
 #      spca_component_tests()   the t-test against each model's chance floor
 #      spca_leading_run()       the prefix rule: length of the leading TRUE run
@@ -1049,9 +1025,9 @@ keepX_grid_from_prop <- function(keepX_prop, n_feat) {
 #' workflow and is intended to be run once per model, with its output persisted
 #' by \code{\link{write_spca_tuning}}.
 #'
-#' It applies no reproducibility threshold and does not choose a component
-#' count. That decision belongs to \code{\link{spca_spec}} at fit time, so the
-#' threshold can be changed without repeating this search.
+#' It runs no significance test and does not choose a component count. That
+#' decision belongs to \code{\link{spca_spec}} at fit time, so \code{alpha} can
+#' be changed without repeating this search.
 #'
 #' @section Why there is no contrast_col or other_metadata:
 #' \code{\link{prep_model_matrix}} derives the feature matrix from
@@ -1093,13 +1069,14 @@ keepX_grid_from_prop <- function(keepX_prop, n_feat) {
 #' @param nrepeat Integer. Cross-validation repeats. Must be >= 3 for mixOmics
 #'   to select an optimum. Default 5.
 #' @param folds Integer. Folds, auto-capped at \code{floor(n / 3)}. Default 5.
-#' @param seed Integer. Seed passed to \code{tune.spca()}. Default 42.
+#' @param seed Integer. Seed passed to \code{tune.spca()}. Default 127.
 #'
 #' @return An object of class \code{spca_tuning}: a list with \code{model_name},
 #'   \code{status} ("tuned", "tuned_reduced_ncomp" or "skipped_small_n"),
 #'   \code{df_summary} (one row per searched component -- the rows written to the
 #'   compiled CSV), \code{k_max}, \code{k_max_var}, \code{k_cv_max},
 #'   \code{n_obs}, \code{n_feat}, \code{first_pheno_col}, \code{test_keepX},
+#'   \code{nrepeat}, \code{folds_used}, \code{seed}, \code{var_threshold},
 #'   \code{df_tune} (the full keepX x component grid), \code{fig_tune} and the
 #'   raw \code{tune_result}.
 #'
@@ -1372,8 +1349,8 @@ read_spca_tuning <- function(path) {
   # cor_sd / nrepeat / folds_used are required because the SELECTION RULE now
   # depends on them, not just the figures: spca_spec() tests each component
   # against spca_null_cor(n_obs, folds_used) using cor_sd over nrepeat repeats.
-  # Without folds_used, spca_null_cor() receives a zero-length argument and
-  # errors with a message naming neither the column nor the stale table.
+  # spca_component_tests() also guards these; checking here fails before any
+  # fitting starts.
   req <- c("model", "component", "keepX", "cor_mean", "cor_sd", "status",
            "n_obs", "n_feat", "nrepeat", "folds_used")
   miss <- setdiff(req, names(tab))
@@ -1461,9 +1438,8 @@ spca_spec <- function(spca_tuning, model_name, alpha = 0.10,
   ncomp <- res$ncomp
 
   # Never tuned: reproduce the historical fallback exactly -- variance-rule
-  # component count, no sparsity. Returns before any test result is used; its
-  # keepX column is all-NA, and .spca_resolve_ncomp() is what stops that
-  # reaching sPCA_by_group()'s anyNA(spca_keepX) stop.
+  # component count, no sparsity. Returning spca_keepX = NULL keeps the all-NA
+  # keepX column away from sPCA_by_group()'s anyNA(spca_keepX) stop.
   if (identical(status, "skipped_small_n")) {
     warning("'", model_name, "' has no tuned keepX (status: skipped_small_n). ",
             "Fitting NON-SPARSE with ", ncomp, " components.", call. = FALSE)
@@ -1925,8 +1901,8 @@ spca_reproducibility_summary <- function(diag) {
 #' figures can be rebuilt cheaply and \code{alpha} can be changed without
 #' repeating the search.
 #'
-#' Independent of \code{\link{sPLSDA_by_group}}: the two share only
-#' \code{\link{prep_model_matrix}}, and neither consumes the other's output.
+#' Independent of \code{\link{sPLSDA_by_group}}: the two share only the §6
+#' internal helpers, and neither consumes the other's output.
 #'
 #' @param df A data frame where columns 1 to (`first_pheno_col` - 1) contain
 #'   metadata and columns `first_pheno_col` to `ncol(df)` contain numeric
@@ -2172,7 +2148,7 @@ sPCA_by_group <- function(df,
 #' @param dist Character. Distance used to score held-out samples. Defaults to
 #'   \code{"centroids.dist"} to match \code{\link{kfold_splsda}}.
 #' @param measure Character. \code{"BER"} or \code{"overall"}.
-#' @param seed Integer. Seed passed to \code{tune.splsda()}. Default 42.
+#' @param seed Integer. Seed passed to \code{tune.splsda()}. Default 127.
 #'
 #' @return An object of class \code{splsda_tuning}; see \code{df_summary} for the
 #'   rows written to the compiled CSV.
@@ -2547,9 +2523,9 @@ read_splsda_tuning <- function(path) {
 #'
 #' The one deviation is \code{min_ncomp}. mixOmics documents that the optimal
 #' count is usually \code{nlevels(Y) - 1}, which is 1 for a two-class problem --
-#' and a one-component model makes \code{\link{kfold_splsda}} fail, since it
-#' classifies on two components by default. The floor keeps the pipeline
-#' runnable; \code{ncomp_floored} and \code{choice_ncomp_stored} record that it
+#' and a one-component model cannot be drawn as a comp1 x comp2 scatter. The
+#' floor is presentational only -- \code{\link{kfold_splsda}} still scores at the
+#' stored choice.ncomp; \code{ncomp_floored} and \code{choice_ncomp_stored} record that it
 #' fired, so "cross-validation selected one component and two were retained for
 #' visualisation" stays a statable fact rather than a hidden default.
 #'
@@ -2622,15 +2598,15 @@ splsda_spec <- function(splsda_tuning, model_name, min_ncomp = 2L,
 #' Sparse PLS-DA by Group
 #'
 #' Fits a supervised sparse PLS-DA discriminating the levels of
-#' \code{contrast_col}, and returns the component scores, LD1 feature loadings
-#' and a component scatter.
+#' \code{contrast_col}, and returns the component scores, per-component feature
+#' loadings and a component scatter.
 #'
 #' This function does not tune. Supply either a tuning table built by
 #' \code{\link{tune_splsda_model}} (with \code{model_name}), or an explicit
 #' \code{splsda_ncomp} for an ad-hoc fit that has no tuning row.
 #'
-#' Independent of \code{\link{sPCA_by_group}}: the two share only
-#' \code{\link{prep_model_matrix}}, and this model is fitted on the z-scored
+#' Independent of \code{\link{sPCA_by_group}}: the two share only the §6
+#' internal helpers, and this model is fitted on the z-scored
 #' features directly, NOT on sPCA scores.
 #'
 #' @param df A data frame where columns 1 to (`first_pheno_col` - 1) contain
@@ -2674,7 +2650,8 @@ splsda_spec <- function(splsda_tuning, model_name, min_ncomp = 2L,
 #'   components. Report from the latter, compute fit diagnostics from the
 #'   former.
 #'
-#'   The last two exist for \code{\link{kfold_splsda}}, which takes this whole
+#'   \code{X_raw} and \code{splsda_choice_ncomp} exist for
+#'   \code{\link{kfold_splsda}}, which takes this whole
 #'   list rather than just \code{model_sPLSDA}: \code{X_raw} is the unscaled
 #'   feature matrix it rescales from per training fold, and
 #'   \code{splsda_choice_ncomp} is the component count cross-validation chose
@@ -3333,9 +3310,8 @@ plot_spca_tuning <- function(tune_result, max_comp = NULL, log_x = TRUE) {
 #'
 #' @param diag A \code{\link{spca_reproducibility_table}} result.
 #' @param model_name Character. Which model's rows to draw.
-#' @param alpha Numeric or NULL. Kept for symmetry with the other builders; the
-#'   test outcomes are already in \code{diag}, so this only labels. NULL takes
-#'   \code{alpha} from \code{diag}. Default NULL.
+#' @param alpha Numeric or NULL. Currently unused; kept for signature symmetry
+#'   (the test outcomes are already in \code{diag}). Default NULL.
 #' @param show_null Logical. Draw the chance band. Default TRUE.
 #' @param sd_geom Either "errorbar" (default) or "ribbon". On the six models with
 #'   24-33 searched components the error-bar caps get dense; "ribbon" is the
@@ -3431,7 +3407,7 @@ plot_spca_component_repro <- function(diag, model_name, alpha = NULL,
 #' @param diag A \code{\link{spca_reproducibility_table}} result.
 #' @param models Character or NULL. Which models, in panel order. NULL uses every
 #'   model in \code{diag} in its existing order.
-#' @param alpha Numeric or NULL. Labels only; NULL takes it from \code{diag}.
+#' @param alpha Numeric or NULL. Currently unused; kept for signature symmetry.
 #' @param show_null Logical. Per-panel chance band. Default TRUE.
 #' @param sd_geom "errorbar" (default) or "ribbon".
 #' @param interval "sd" (default) or "ci".
@@ -3686,9 +3662,8 @@ tune_splsda_table <- function(tune_result) {
 #'
 #' \strong{Read this curve in the opposite direction to the sPCA one.} The sPCA
 #' figure plots a correlation, where higher is better; this plots a balanced error
-#' rate, where \emph{lower} is better. mixOmics selects the smallest \code{keepX}
-#' that is not significantly worse than the best, so the diamond may sit to the
-#' left of the visible minimum.
+#' rate, where \emph{lower} is better. mixOmics selects the \code{keepX} with the
+#' lowest mean error per component.
 #'
 #' The error rates come from \code{tune.splsda()}'s own observation-level
 #' cross-validation, which can split a mouse's paired baseline and withdrawal rows
@@ -3732,8 +3707,6 @@ plot_splsda_tuning <- function(tune_result, log_x = TRUE) {
 }
 
 
-#' Robust Z-Score Against a Reference Distribution
-#'
 #' Darken a Set of Hex Colors
 #'
 #' Reduces each color's HSV "value" (brightness) channel by a fixed fraction,
@@ -3963,17 +3936,22 @@ plot_cross_model_projection <- function(model_scores, test_scores, centroids,
 
 # =============================================================================
 # 7. Cross-Validation
-#    Used by: OW_imputation_sPCA_LDA.R, OW_dose_response.R
+#    Used by: OW_imputation_sPCA_LDA.R, OW_dose_response.R, verify_cross_model.R
 #
 #    assign_folds_by_group()             — subject-grouped folds, k capped at the
 #                                          subject count. Used by run_or_pipeline().
 #    assign_folds_stratified_by_group()  — subject-grouped AND class-stratified,
 #                                          k capped at the rarest class's subject
-#                                          count. Used by kfold_splsda() and by
-#                                          fit_pair_model_kfold().
-#    loocv()            — binary sPLS-DA models (2 groups), leave-one-out
+#                                          count. Used by kfold_splsda(),
+#                                          fit_pair_model_kfold() and
+#                                          verify_cross_model.R.
 #    kfold_splsda()     — binary sPLS-DA models (2 groups), k-fold
-#    loocv_multiclass() — multi-class sPLS-DA models (3+ groups)
+#    binary_metrics()   — the shared accuracy / recall / precision / F-beta / BER
+#                         definitions used by kfold_splsda() and the cross-model
+#                         cells in OW_imputation_sPCA_LDA.R
+#
+#    Multi-class (3+ group) CV is written inline in run_or_pipeline()
+#    (OW_dose_response.R) rather than provided here.
 #
 # The two fold assigners are deliberately separate. The stratified one exists
 # because kfold_splsda() caps k at the smallest treatment group, which on this
@@ -3981,133 +3959,6 @@ plot_cross_model_projection <- function(model_scores, test_scores, centroids,
 # the plain one is kept byte-identical so its callers' published numbers do not
 # move. See assign_folds_stratified_by_group() for the full argument.
 # =============================================================================
-
-#' Leave-One-Out Cross-Validation for 2-Group sPLS-DA
-#'
-#' Runs LOO cross-validation on a fitted \code{mixOmics::splsda} model using
-#' centroid distance classification on component 1, and returns classification
-#' performance metrics and a confusion matrix heatmap. For models with three or
-#' more outcome classes use \code{\link{loocv_multiclass}} instead.
-#'
-#' @param model A fitted \code{mixOmics::splsda} model object with exactly two
-#'   outcome levels in \code{model$Y}.
-#' @param reference_group Character. The positive class level in \code{model$Y}
-#'   used as the reference when computing precision, recall, and F-beta.
-#' @param beta Numeric. Beta parameter for the F-beta score weighting recall
-#'   relative to precision. Default 1 (F1 score).
-#'
-#' @return A named list with elements \code{performance_summary} (a tibble of
-#'   accuracy, precision, recall, and F-beta) and \code{fig_conf_matrix} (a
-#'   ggplot2 confusion matrix tile plot).
-#'
-#' @seealso \code{\link{loocv_multiclass}}
-#' @importFrom mixOmics perf
-#' @importFrom dplyr group_by mutate ungroup
-#' @importFrom ggplot2 ggplot aes geom_tile geom_text annotate scale_fill_gradient
-#'   labs theme_minimal theme element_blank element_text coord_equal
-#'
-#' @export
-loocv <- function(model, reference_group, beta = 1) {
-
-  # Validate reference_group
-  group_levels <- levels(model$Y)
-  if (!reference_group %in% group_levels) {
-    stop("reference_group '", reference_group, "' not found in model$Y. ",
-         "Available levels: ", paste(group_levels, collapse = ", "), ".")
-  }
-
-  # Identify the non-reference group
-  other_group <- setdiff(group_levels, reference_group)
-  if (length(other_group) != 1) {
-    stop("This function currently supports exactly 2 groups. Found ",
-         length(group_levels), " levels: ",
-         paste(group_levels, collapse = ", "), ".")
-  }
-
-  # Run LOO cross-validation
-  perf.result <- mixOmics::perf(
-    model,
-    validation = "loo",
-    dist = "centroids.dist"
-  )
-
-  predicted <- as.factor(perf.result$class$centroids.dist[, , "comp1"])
-  actual    <- model$Y
-
-  # Build confusion matrix
-  conf.mat <- table(
-    Predicted = factor(predicted, levels = group_levels),
-    Actual    = factor(actual,    levels = group_levels)
-  )
-  print(conf.mat)
-
-  # Index by name using reference_group, not by position
-  tp <- conf.mat[reference_group, reference_group]
-  tn <- conf.mat[other_group,     other_group]
-  fp <- conf.mat[reference_group, other_group]
-  fn <- conf.mat[other_group,     reference_group]
-
-  accuracy    <- (tp + tn) / sum(conf.mat)
-  recall      <- tp / (tp + fn)
-  specificity <- tn / (tn + fp)
-  precision   <- tp / (tp + fp)
-  ber         <- 1 - (recall + specificity) / 2
-
-  f_beta <- if (precision + recall > 0) {
-    (1 + beta^2) * (precision * recall) / ((beta^2 * precision) + recall)
-  } else {
-    0
-  }
-
-  performance_summary <- data.frame(
-    accuracy    = accuracy,
-    specificity = specificity,
-    recall      = recall,
-    precision   = precision,
-    f_beta      = f_beta
-  )
-
-  # Build confusion matrix plot
-  conf.df <- as.data.frame(conf.mat) |>
-    dplyr::group_by(Actual) |>
-    dplyr::mutate(
-      Total = sum(Freq),
-      Pct   = round(Freq / Total * 100, 1),
-      Label = paste0(Freq, "\n(", Pct, "%)")
-    ) |>
-    dplyr::ungroup()
-
-  p <- ggplot2::ggplot(conf.df, ggplot2::aes(x = Actual, y = Predicted, fill = Pct)) +
-    ggplot2::geom_tile(color = "white", linewidth = 1.2) +
-    ggplot2::annotate("rect",
-                      xmin = 0.5, xmax = length(unique(conf.df$Actual)) + 0.5,
-                      ymin = 0.5, ymax = length(unique(conf.df$Predicted)) + 0.5,
-                      fill = NA, color = "black", linewidth = .5) +
-    ggplot2::geom_text(ggplot2::aes(label = Label), size = 6, fontface = "bold") +
-    ggplot2::scale_fill_gradient(low = "white", high = "steelblue") +
-    ggplot2::labs(
-      title    = NULL,
-      subtitle = NULL,
-      x = "Actual",
-      y = "Predicted"
-    ) +
-    ggplot2::theme_minimal(base_size = 20) +
-    theme_transparent_bg() +
-    ggplot2::theme(
-      legend.position = "none",
-      panel.grid      = ggplot2::element_blank(),
-      axis.text.y     = ggplot2::element_text(size = 18, angle = 90, hjust = 0.5),
-      axis.text.x     = ggplot2::element_text(size = 18)
-    ) +
-    ggplot2::coord_equal()
-
-  return(list(
-    performance_summary = performance_summary,
-    fig_conf_matrix     = p
-  ))
-
-}
-
 
 #' Binary Classification Metrics from Pooled Predictions
 #'
@@ -4203,7 +4054,7 @@ binary_metrics <- function(predicted, actual, reference_group,
 #' @param group_vec Vector of group ids (e.g. mouse_id), one per observation.
 #' @param k_folds Integer. Requested number of folds; capped at the number of
 #'   unique groups. Default 10.
-#' @param seed Integer. Random seed set before shuffling groups. Default 42.
+#' @param seed Integer. Random seed set before shuffling groups. Default 127.
 #'
 #' @return Integer vector, one fold id per observation (same length and order as
 #'   \code{group_vec}); observations with the same group id share a fold.
@@ -4233,9 +4084,9 @@ assign_folds_by_group <- function(group_vec, k_folds = 10L, seed = 127L) {
 #'
 #' @section Why stratify:
 #' \code{\link{assign_folds_by_group}} caps \code{k} at the number of unique
-#' subjects and deals them without regard to class. In this project only 35 of 125
-#' mice contribute both a baseline and a withdrawal observation -- four strains have
-#' no paired mice at all -- so once \code{k} is capped at the smallest treatment
+#' subjects and deals them without regard to class. In this project only 34 of 115
+#' mice contribute both a baseline and a withdrawal observation -- three strains
+#' (AKR/J, BALB/cJ, C57BL/6J) have no paired mice at all -- so once \code{k} is capped at the smallest treatment
 #' group (as low as 3), unstratified dealing can place every minority-class subject
 #' in one fold, leaving that fold's TRAINING set with a single class.
 #' \code{mixOmics::splsda()} cannot fit that, and under a fixed seed it is a
@@ -4261,7 +4112,7 @@ assign_folds_by_group <- function(group_vec, k_folds = 10L, seed = 127L) {
 #' @param k_folds Integer. Requested number of folds. Capped at the number of
 #'   distinct subjects contributing the least-represented class, and floored at 2.
 #'   Default 10.
-#' @param seed Integer. Random seed set before shuffling within strata. Default 42.
+#' @param seed Integer. Random seed set before shuffling within strata. Default 127.
 #' @param max_attempts Integer. How many times to re-shuffle with an incremented
 #'   seed if a draw leaves a fold with an empty test set or a single-class training
 #'   set. Default 100. On this project's data no attempt beyond the first is ever
@@ -4383,8 +4234,8 @@ assign_folds_stratified_by_group <- function(group_vec, class_vec, k_folds = 10L
 #'
 #' Runs leakage-controlled k-fold cross-validation on a model fitted by
 #' \code{\link{sPLSDA_by_group}}, and returns classification performance metrics
-#' and a confusion matrix heatmap. For three or more outcome classes use
-#' \code{\link{loocv_multiclass}}.
+#' and a confusion matrix heatmap. Two-class models only; the 3+ class CV in this
+#' project is written inline in \code{run_or_pipeline()} (OW_dose_response.R).
 #'
 #' Each fold refits the sPLS-DA with the parameters the tuning pass selected, on
 #' features re-scaled from that fold's training rows only, and classifies the
@@ -4436,7 +4287,7 @@ assign_folds_stratified_by_group <- function(group_vec, class_vec, k_folds = 10L
 #'   function exists to avoid).
 #' @param k_folds Integer. Requested number of folds. Capped at the number of
 #'   subjects carrying the least-represented class, and floored at 2. Default 10.
-#' @param seed Integer. Random seed for fold assignment. Default 42.
+#' @param seed Integer. Random seed for fold assignment. Default 127.
 #' @param ncomp Integer or NULL. Component to classify at. \code{NULL} (default)
 #'   uses the tuned \code{splsda_choice_ncomp}; pass a value to override, e.g. for
 #'   a sensitivity check.
@@ -4453,7 +4304,7 @@ assign_folds_stratified_by_group <- function(group_vec, class_vec, k_folds = 10L
 #'   readers indexing those by name are unaffected.
 #'
 #' @seealso \code{\link{sPLSDA_by_group}},
-#'   \code{\link{assign_folds_stratified_by_group}}, \code{\link{loocv_multiclass}}
+#'   \code{\link{assign_folds_stratified_by_group}}, \code{\link{binary_metrics}}
 #' @importFrom mixOmics splsda
 #' @importFrom dplyr group_by mutate ungroup
 #' @importFrom ggplot2 ggplot aes geom_tile geom_text annotate scale_fill_gradient
@@ -4691,164 +4542,6 @@ kfold_splsda <- function(splsda_fit, reference_group, group = NULL, k_folds = 10
 }
 
 
-#' Leave-One-Out Cross-Validation for Multi-Class sPLS-DA
-#'
-#' Runs LOO cross-validation on a fitted `mixOmics::splsda` model using
-#' centroid distance classification, and returns per-class and overall
-#' performance metrics and a confusion matrix heatmap. Designed for 3+ groups.
-#'
-#' @param model A fitted `mixOmics::splsda` model object.
-#' @param reference_group Character. The primary positive class in `model$Y`.
-#' @param ncomp Integer. Number of sPLS-DA components to use for classification.
-#'   Default 2.
-#' @param beta Numeric. Beta parameter for the F-beta score. Default 1 (F1).
-#'
-#' @return A named list with `performance_summary`, `overall_summary`, and
-#'   `fig_conf_matrix`.
-#'
-#' @importFrom mixOmics perf
-#' @importFrom dplyr group_by mutate ungroup
-#' @importFrom ggplot2 ggplot aes geom_tile geom_text annotate scale_fill_gradient
-#'   labs theme_minimal theme element_blank element_text coord_equal
-#'
-#' @export
-loocv_multiclass <- function(model, reference_group, ncomp = 2, beta = 1) {
-
-  # Validate inputs
-  group_levels <- levels(model$Y)
-  n_groups     <- length(group_levels)
-  max_ncomp    <- model$ncomp[1]
-
-  if (!reference_group %in% group_levels) {
-    stop("reference_group '", reference_group, "' not found in model$Y. ",
-         "Available levels: ", paste(group_levels, collapse = ", "), ".")
-  }
-
-  if (ncomp < 1 || ncomp > max_ncomp) {
-    stop("ncomp must be between 1 and ", max_ncomp,
-         " (the number of components in the fitted model). Got: ", ncomp, ".")
-  }
-
-  if (ncomp > (n_groups - 1)) {
-    message("Note: ncomp = ", ncomp, " exceeds K - 1 = ", n_groups - 1,
-            " discriminant axes for ", n_groups, " groups. ",
-            "Components beyond K - 1 carry no additional discriminant information.")
-  }
-
-  # Run LOO cross-validation
-  perf.result <- mixOmics::perf(
-    model,
-    validation = "loo",
-    dist = "centroids.dist"
-  )
-
-  # Build the component label to index into the perf results
-  comp_label <- paste0("comp", ncomp)
-  predicted  <- as.factor(perf.result$class$centroids.dist[, , comp_label])
-  actual     <- model$Y
-
-  # Build confusion matrix
-  conf.mat <- table(
-    Predicted = factor(predicted, levels = group_levels),
-    Actual    = factor(actual,    levels = group_levels)
-  )
-  print(conf.mat)
-
-  # ---------------------------------------------------------------------------
-  # Per-class one-vs-rest metrics
-  # ---------------------------------------------------------------------------
-  per_class <- lapply(group_levels, function(cls) {
-
-    tp <- conf.mat[cls, cls]
-    fp <- sum(conf.mat[cls, ]) - tp
-    fn <- sum(conf.mat[, cls]) - tp
-    tn <- sum(conf.mat) - tp - fp - fn
-
-    recall      <- if ((tp + fn) > 0) tp / (tp + fn) else 0
-    specificity <- if ((tn + fp) > 0) tn / (tn + fp) else 0
-    precision   <- if ((tp + fp) > 0) tp / (tp + fp) else 0
-
-    f_beta_val <- if ((precision + recall) > 0) {
-      (1 + beta^2) * (precision * recall) / ((beta^2 * precision) + recall)
-    } else {
-      0
-    }
-
-    data.frame(
-      class       = cls,
-      recall      = recall,
-      specificity = specificity,
-      precision   = precision,
-      f_beta      = f_beta_val,
-      stringsAsFactors = FALSE
-    )
-  })
-
-  performance_summary <- do.call(rbind, per_class)
-
-  # ---------------------------------------------------------------------------
-  # Overall / macro-averaged metrics
-  # ---------------------------------------------------------------------------
-  accuracy        <- sum(diag(conf.mat)) / sum(conf.mat)
-  macro_recall    <- mean(performance_summary$recall)
-  macro_precision <- mean(performance_summary$precision)
-  macro_f_beta    <- mean(performance_summary$f_beta)
-  ber             <- 1 - macro_recall
-
-  overall_summary <- data.frame(
-    accuracy        = accuracy,
-    macro_recall    = macro_recall,
-    macro_precision = macro_precision,
-    macro_f_beta    = macro_f_beta,
-    ber             = ber,
-    ncomp           = ncomp
-  )
-
-  # ---------------------------------------------------------------------------
-  # Confusion matrix plot
-  # ---------------------------------------------------------------------------
-  conf.df <- as.data.frame(conf.mat) |>
-    dplyr::group_by(Actual) |>
-    dplyr::mutate(
-      Total = sum(Freq),
-      Pct   = round(Freq / Total * 100, 1),
-      Label = paste0(Freq, "\n(", Pct, "%)")
-    ) |>
-    dplyr::ungroup()
-
-  p <- ggplot2::ggplot(conf.df, ggplot2::aes(x = Actual, y = Predicted, fill = Pct)) +
-    ggplot2::geom_tile(color = "white", linewidth = 1.2) +
-    ggplot2::annotate("rect",
-                      xmin = 0.5, xmax = n_groups + 0.5,
-                      ymin = 0.5, ymax = n_groups + 0.5,
-                      fill = NA, color = "black", linewidth = .5) +
-    ggplot2::geom_text(ggplot2::aes(label = Label), size = 5, fontface = "bold") +
-    ggplot2::scale_fill_gradient(low = "white", high = "steelblue") +
-    ggplot2::labs(
-      title    = NULL,
-      subtitle = NULL,
-      x = "Actual",
-      y = "Predicted"
-    ) +
-    ggplot2::theme_minimal(base_size = 20) +
-    theme_transparent_bg() +
-    ggplot2::theme(
-      legend.position = "none",
-      panel.grid      = ggplot2::element_blank(),
-      axis.text.y     = ggplot2::element_text(size = 16, angle = 90, hjust = 0.5),
-      axis.text.x     = ggplot2::element_text(size = 16)
-    ) +
-    ggplot2::coord_equal()
-
-  return(list(
-    performance_summary = performance_summary,
-    overall_summary     = overall_summary,
-    fig_conf_matrix     = p
-  ))
-
-}
-
-
 # =============================================================================
 # 8. Statistical Utilities
 #    Used by: OW_dose_response.R
@@ -4869,17 +4562,17 @@ loocv_multiclass <- function(model, reference_group, ncomp = 2, beta = 1) {
 #' correctly reflects variability in the skill difference rather than in each
 #' RPS vector separately.
 #'
-#' Called by \code{run_or_pipeline()} at step 3d after per-observation RPS
-#' values have been computed for both the LOO-CV model and the null model.
+#' Called by \code{run_or_pipeline()} at step 3c after per-observation RPS
+#' values have been computed for both the k-fold CV model and the null model.
 #'
-#' @param rps_obs Numeric vector. Per-observation RPS values from the LOO-CV
+#' @param rps_obs Numeric vector. Per-observation RPS values from the k-fold CV
 #'   model (one value per held-out observation, range [0, 1]).
 #' @param null_rps_obs Numeric vector of the same length as \code{rps_obs}.
 #'   Per-observation RPS values from the null (marginal-proportion) model,
-#'   computed once per fold in \code{run_or_pipeline()} step 3a-3b.
+#'   computed once per fold in \code{run_or_pipeline()} step 2g.
 #' @param B Integer. Number of bootstrap resamples. Default 10000.
 #' @param seed Integer. Random seed passed to \code{set.seed()} for
-#'   reproducibility. Default 42.
+#'   reproducibility. Default 127.
 #' @param conf_level Numeric. Coverage probability for the percentile
 #'   interval. Default 0.95 (i.e., 2.5th and 97.5th percentiles).
 #'
@@ -4914,7 +4607,7 @@ bootstrap_rps_skill <- function(rps_obs, null_rps_obs, B = 10000L,
 
   n <- length(rps_obs)
 
-  # Point estimate: skill score on the full LOO-CV result.
+  # Point estimate: skill score on the full CV result.
   observed_skill <- 1 - mean(rps_obs) / mean(null_rps_obs)
 
   # Paired bootstrap: resample observation indices and recompute the skill
@@ -5072,8 +4765,8 @@ escape_latex <- function(x) {
 
 #' Format p-values in Compact Scientific Notation
 #'
-#' Fixed mantissa precision with an unpadded exponent — \code{3.4e-13} rather
-#' than R's default \code{3.4e-13} / \code{4.1e-03} inconsistency. Exponents of
+#' Fixed mantissa precision with an unpadded exponent — \code{4.1e-3} rather
+#' than R's zero-padded \code{4.1e-03}. Exponents of
 #' zero collapse to the mantissa alone.
 #'
 #' @param x Numeric vector.

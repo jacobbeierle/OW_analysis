@@ -2,13 +2,15 @@
 # Main imputation and dimensionality-reduction pipeline for the opioid withdrawal paper
 #
 # Workflow:
-#   1. Setup          — libraries, working directory, analysis parameters
-#   2. Data import    — raw Nextflow output; filter to study observations
-#   3. Mouse summary  — counts by strain/sex/condition
-#   4. Imputation     — NA filtering, median imputation, complete-and-impute,
-#                       delta computation (all mice + strain-specific)
-#   5. Models         — sPCA / sPLS-DA for all mice, by strain, by activity group,
-#                       and a cross-group model-performance matrix
+#   Setup             — libraries, working directory, analysis parameters
+#   Data import       — raw Nextflow output; filter to study observations
+#   Mouse summary     — counts by strain/sex/condition
+#   Imputation        — NA filtering, median imputation, complete-and-impute, deltas
+#   Derived frames    — per-strain, delta and activity-group modelling frames
+#   sPCA              — tuning pass (gated), models and figures, reproducibility diagnostics
+#   sPLS-DA           — tuning pass (gated), models and figures, NA-filter report,
+#                       compiled k-fold summaries
+#   Cross-group       — performance matrix (gated), projection figures, heatmaps
 
 
 # =============================================================================
@@ -36,9 +38,9 @@ run_spca_tuning <- F
 # pass whose results are persisted to CSV and read back
 run_splsda_tuning <- F
 
-# The cross-group matrix tunes EVERY cell: 282 tune.splsda() runs (92 group-2 +
-# 20 group-3 + 150 group-4 fold tunes + 20 group-4 reference-fit tunes), measured
-# at 55 minutes. Gated for the same reason the tuning passes are -- the heatmap
+# The cross-group matrix tunes EVERY cell: 254 tune.splsda() runs (74 group-2 +
+# 18 group-3 + 144 group-4 fold tunes + 18 group-4 reference-fit tunes); ~55
+# minutes when it was 282 runs. Gated for the same reason the tuning passes are -- the heatmap
 # and projection sections both read their CSVs from disk, so figures re-render
 # without rebuilding the matrix.
 run_cross_model_validation <- F
@@ -61,10 +63,9 @@ sPCA_var_goal <- .775
 #
 # There is deliberately no flat reproducibility threshold. cor_mean is
 # abs(cor(...)), so its value under NO reproducibility is not 0 but E|r|, which
-# depends on test-fold size: 0.14 for all_mice (n = 160) up to 0.61 for DBA/2J
+# depends on test-fold size: 0.15 for all_mice (n = 149) up to 0.61 for DBA/2J
 # (n = 16). One number is therefore a different stringency for every model -- at
-# 0.50 it sat BELOW the noise floor for four of the nine strains, and DBA/2J kept
-# 11 of 11 components from 16 mice while all_mice kept 5 of 33 from 160.
+# 0.50 it sat BELOW the noise floor for four of the eight strains.
 #
 # 0.10 matches the alpha mixOmics itself uses in t.test.process for its keepX
 # selection, so both selection steps in this pipeline share one convention.
@@ -75,17 +76,18 @@ spca_tune_folds      <- 5L      # auto-capped at floor(n/3); needs n >= 9 to tun
 spca_tune_seed       <- 127L
 spca_tune_test_keepX <- NULL    # NULL -> derive the grid from spca_tune_keepX_prop
 # keepX search grid, as proportions of each model's own feature count rather than
-# absolute counts, so the same sparsity is searched whether a model has 544
-# features or 962. The top entry stays below 1 on purpose: keepX = n_feat is the
+# absolute counts, so the same sparsity is searched whether a model has 317
+# features or 652. The top entry stays below 1 on purpose: keepX = n_feat is the
 # non-sparse endpoint, and it is the candidate that makes tune.spca() die with
 # "error code 1 from Lapack routine 'dgesdd'" -- see keepX_grid_from_prop().
 spca_tune_keepX_prop <- c(0.025, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8)
 
 # Directory for the tuning diagnostics (curve PDF, chosen keepX, full tuning table).
-spca_tune_dir   <- "results/preprint_figures/sPCA_plots/spca_tuning/"
-splsda_tune_dir <- "results/preprint_figures/sPLS-DA_plots/splsda_tuning/"
+spca_tune_dir   <- "results/figures/sPCA_plots/spca_tuning/"
+splsda_tune_dir <- "results/figures/sPLS-DA_plots/splsda_tuning/"
 
-# Compiled sPCA tuning table: written by §5, read by §6. This is the handoff that
+# Compiled sPCA tuning table: written by the sPCA tuning pass, read by the sPCA
+# models section. This is the handoff that
 # lets figure work run without re-tuning.
 spca_tuning_csv <- paste0(spca_tune_dir, "spca_tuning_compiled.csv")
 spca_curves_csv <- paste0(spca_tune_dir, "spca_tuning_curves.csv")
@@ -114,18 +116,18 @@ splsda_tune_measure    <- "BER"
 # keepX search grid, stated explicitly rather than left to the function default so it
 # cannot silently drift away from the tuning table it produced. Proportions of each
 # model's own feature count, not absolute counts, so the same sparsity is searched
-# whether a model has 549 features or 962. The bottom entry is a scientific floor, not
+# whether a model has 317 features or 652. The bottom entry is a scientific floor, not
 # a search boundary: error falls monotonically as features are removed on this data, so
 # a lower floor just runs to the grid's edge (a floor of 1 selected keepX = 1 on several
-# models, making all_mice a two-feature model). At 0.025 the floor lands at 14-24 across
+# models, making all_mice a two-feature model). At 0.025 the floor lands at 8-16 across
 # these models. The top entry stays below 1: keepX = n_feat is the non-sparse endpoint,
 # and it is the numerically fragile one -- see keepX_grid_from_prop().
 splsda_tune_test_keepX <- NULL   # NULL -> derive the grid from splsda_tune_keepX_prop
 splsda_tune_keepX_prop <- c(0.025, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8)
 
 
-# --- Cross-model validation ---------------------------------------------------
-# The same handoff for the sPLS-DA half (§7 -> §8).
+# --- sPLS-DA tuning files -----------------------------------------------------
+# The same handoff for the sPLS-DA half (tuning pass -> models section).
 splsda_tuning_csv <- paste0(splsda_tune_dir, "splsda_tuning_compiled.csv")
 splsda_curves_csv <- paste0(splsda_tune_dir, "splsda_tuning_curves.csv")
 splsda_values_csv <- paste0(splsda_tune_dir, "splsda_tuning_ncomp_values.csv")
@@ -240,7 +242,7 @@ strain_sex_category_summary <- data.nextflow.raw %>%
   ) |>
   relocate(strain, sex)
 
-write_csv(strain_category_summary, "results/preprint_figures/treatment_summary.csv")
+write_csv(strain_category_summary, "results/figures/treatment_summary.csv")
 
 
 # =============================================================================
@@ -383,17 +385,17 @@ low_activity_df  <- data.nextflow.all_imputed.with_activity |> filter(activity =
 # sPCA Tuning Pass  (EXPENSIVE -- gated by run_spca_tuning)
 # =============================================================================
 
-# Searches keepX for every component up to K_max on each of the 14 models and
-# writes the per-component results to spca_tuning_csv. §6 reads that file and
-# never tunes.
+# Searches keepX for every component up to K_max on each of the 13 models and
+# writes the per-component results to spca_tuning_csv. The sPCA models section
+# reads that file and never tunes.
 #
 # Budget 1.5-2.5 hours for a cold run. Leave run_spca_tuning <- FALSE once the
 # table exists; changing spca_tune_alpha does NOT require re-running this.
 #
-# The 14 calls are written out explicitly rather than looped ON PURPOSE: to
+# The 13 calls are written out explicitly rather than looped ON PURPOSE: to
 # re-tune one model, select its call plus the write_spca_tuning() line at the
 # bottom and run just that selection. update = TRUE replaces only that model's
-# rows and leaves the other 13 alone.
+# rows and leaves the other 12 alone.
 
 if (isTRUE(run_spca_tuning)) {
 
@@ -509,9 +511,9 @@ if (isTRUE(run_spca_tuning)) {
 # =============================================================================
 
 # Cheap: every fit reads its component count and per-component keepX from the
-# table written by §5. Re-run this section as often as you like.
+# table written by the sPCA tuning pass. Re-run this section as often as you like.
 #
-# Unlike §5, the nine strains ARE looped here -- fitting is cheap and the
+# Unlike the tuning pass, the eight strains ARE looped here -- fitting is cheap and the
 # per-strain body is identical apart from the name. The sPLS-DA section keeps
 # its own separate loop; no loop spans both analyses.
 
@@ -620,9 +622,10 @@ spca_param_row <- function(res, model_name,
     # feature at n_feat = 962), which is what keeps the check below doable.
     keepX_prop_fitted  = if (is.null(keepX)) NA_character_
                          else paste(round(keepX / nrow(loads), 4), collapse = "/"),
-    # round(keepX_prop_fitted * n_feat) should equal this element-for-element --
-    # mixOmics zeroes all but keepX loadings per component. A mismatch means the
-    # sparsity being reported is not the sparsity that was fitted. That used to
+    # round(keepX_prop_fitted * n_feat) should equal this element-for-element, or
+    # fall one short -- mixOmics zeroes all but keepX loadings per component, but
+    # can keep one extra (see the PC2 loading note below). A larger mismatch means
+    # the sparsity being reported is not the sparsity that was fitted. That used to
     # be two identical strings you could eyeball; now it is one multiplication.
     n_nonzero_loadings = paste(colSums(loads != 0), collapse = "/"),
     cum_var_explained  = round(res$spca_cumulative_var, 4),
@@ -637,7 +640,7 @@ sPCA_all_mice_baseline <- sPCA_by_group(data.nextflow.baseline_only,
                                         spca_tuning = spca_tuning, model_name = "all_mice_baseline",
                                         alpha = spca_tune_alpha,
                                         spca_color_var = "strain", spca_color_palette = strain_delta.colors)
-save_spca_outputs(sPCA_all_mice_baseline, "results/preprint_figures/sPCA_plots/", "all_mice_baseline")
+save_spca_outputs(sPCA_all_mice_baseline, "results/figures/sPCA_plots/", "all_mice_baseline")
 spca_param_rows[["sPCA_all_mice_baseline"]] <- spca_param_row(sPCA_all_mice_baseline, "all_mice_baseline")
 
 # --- All mice ----------------------------------------------------------------
@@ -647,7 +650,7 @@ sPCA_all_mice <- sPCA_by_group(data.nextflow.all_imputed,
                                spca_tuning = spca_tuning, model_name = "all_mice",
                                alpha = spca_tune_alpha,
                                spca_color_var = "tx", spca_color_palette = withdrawal_colors)
-save_spca_outputs(sPCA_all_mice, "results/preprint_figures/sPCA_plots/", "all_mice")
+save_spca_outputs(sPCA_all_mice, "results/figures/sPCA_plots/", "all_mice")
 spca_param_rows[["sPCA_all_mice"]] <- spca_param_row(sPCA_all_mice, "all_mice")
 
 # --- Per strain --------------------------------------------------------------
@@ -660,7 +663,7 @@ for (strain_name in names(strain_imputed)) {
                                         alpha = spca_tune_alpha,
                                         spca_color_var = "tx", spca_color_palette = withdrawal_colors)
   save_spca_outputs(sPCA_strain_specific,
-                    "results/preprint_figures/sPCA_plots/strain_specific/", clean_strain)
+                    "results/figures/sPCA_plots/strain_specific/", clean_strain)
   spca_param_rows[[paste0("sPCA_strain_specific:", clean_strain)]] <-
     spca_param_row(sPCA_strain_specific, clean_strain)
 }
@@ -672,7 +675,7 @@ sPCA_strain_deltas <- sPCA_by_group(data.nextflow.all_mouse_imputed_completed_de
                                     spca_tuning = spca_tuning, model_name = "deltas",
                                     alpha = spca_tune_alpha,
                                     spca_color_var = "strain", spca_color_palette = strain_delta.colors)
-save_spca_outputs(sPCA_strain_deltas, "results/preprint_figures/sPCA_plots/deltas/", "all_mice")
+save_spca_outputs(sPCA_strain_deltas, "results/figures/sPCA_plots/deltas/", "all_mice")
 spca_param_rows[["sPCA_strain_deltas"]] <- spca_param_row(sPCA_strain_deltas, "deltas")
 
 # PC2 loadings, plotted as signed loading. Every feature the sparse fit KEPT on
@@ -710,10 +713,10 @@ fig_spca_pc2_loadings <- df_spca_pc2_nonzero |>
                  axis.title.x = ggplot2::element_text(size = 18),
                  axis.title.y = ggplot2::element_text(size = 18),
                  plot.background = ggplot2::element_rect(fill = NA, color = NA))
-print_fixed_panel_size(fig_spca_pc2_loadings, "results/preprint_figures/sPCA_plots/deltas/all_mice_PC2_nonzero_loadings.pdf", width = 20)
+print_fixed_panel_size(fig_spca_pc2_loadings, "results/figures/sPCA_plots/deltas/all_mice_PC2_nonzero_loadings.pdf", width = 20)
 # The plotted features, in plotted order -- the figure's source table.
 write.csv(df_spca_pc2_nonzero[, c("Feature", "PC2")],
-          "results/preprint_figures/sPCA_plots/deltas/all_mice_PC2_nonzero_loadings.csv",
+          "results/figures/sPCA_plots/deltas/all_mice_PC2_nonzero_loadings.csv",
           row.names = FALSE)
 
 # --- Delta values, recoloured by continuous locomotion score (with legend) ----
@@ -738,7 +741,7 @@ p <- sPCA_deltas_loco$fig_spca_scatter +
   ) +
   theme(legend.title = element_text(size = rel(.95)))
 
-print_fixed_panel_size(p, "results/preprint_figures/sPCA_plots/deltas/all_mice_sPCA_loco_color.pdf", sPCA.width, sPCA.height)
+print_fixed_panel_size(p, "results/figures/sPCA_plots/deltas/all_mice_sPCA_loco_color.pdf", sPCA.width, sPCA.height)
 
 # --- High activity strains ---------------------------------------------------
 sPCA_high_activity_mice <- sPCA_by_group(high_activity_df,
@@ -747,7 +750,7 @@ sPCA_high_activity_mice <- sPCA_by_group(high_activity_df,
                                          spca_tuning = spca_tuning, model_name = "high_activity",
                                          alpha = spca_tune_alpha,
                                          spca_color_var = "tx", spca_color_palette = withdrawal_colors)
-save_spca_outputs(sPCA_high_activity_mice, "results/preprint_figures/sPCA_plots/", "high_activity_mice")
+save_spca_outputs(sPCA_high_activity_mice, "results/figures/sPCA_plots/", "high_activity_mice")
 spca_param_rows[["sPCA_high_activity_mice"]] <- spca_param_row(sPCA_high_activity_mice, "high_activity")
 
 # --- Low activity strains ----------------------------------------------------
@@ -757,7 +760,7 @@ sPCA_low_activity_mice <- sPCA_by_group(low_activity_df,
                                         spca_tuning = spca_tuning, model_name = "low_activity",
                                         alpha = spca_tune_alpha,
                                         spca_color_var = "tx", spca_color_palette = withdrawal_colors)
-save_spca_outputs(sPCA_low_activity_mice, "results/preprint_figures/sPCA_plots/", "low_activity_mice")
+save_spca_outputs(sPCA_low_activity_mice, "results/figures/sPCA_plots/", "low_activity_mice")
 spca_param_rows[["sPCA_low_activity_mice"]] <- spca_param_row(sPCA_low_activity_mice, "low_activity")
 
 
@@ -793,20 +796,15 @@ write.csv(spca_final_model_parameters,
 # cor_mean is abs(cor(cross-validated component, full-data component)). Because of
 # the abs(), its value under NO reproducibility is not 0: for a test fold of m
 # rows it is E|r| = 2/((m-2)*B(0.5,(m-2)/2)) -- 0.64 at m = 3, 0.42 at m = 5,
-# 0.14 at m = 32. Fold sizes here run from 3 to 32, so a single threshold is a
+# 0.15 at m = 30. Fold sizes here run from 3 to 30, so a single threshold is a
 # different stringency for every model. spca_null_cor() computes each model's
-# floor from its exact fold sizes: 0.14 (all_mice) to 0.61 (DBA/2J).
+# floor from its exact fold sizes: 0.15 (all_mice) to 0.61 (DBA/2J).
 #
-# THIS SECTION USED TO SAY THE RULE WAS NOT CHANGING. It has now changed, and
-# these figures are what it was changed on the basis of. Under the retired flat
-# 0.50 threshold the floor sat INSIDE the noise for DBA/2J (0.61), NOD/ShiLtJ
-# (0.59), BALB/cJ (0.55) and CAST/EiJ (0.53), and the counts came out inverted --
-# DBA/2J kept 11 of 11 components from 16 mice while all_mice kept 5 of 33 from
-# 160. spca_spec() now tests each component against its own model's floor at
-# spca_tune_alpha, which moved the counts to:
+# These figures are the basis for replacing the old flat 0.50 threshold with
+# spca_spec()'s per-model chance-floor test at spca_tune_alpha.
 #
 # Two results worth keeping: the min_ncomp = 2 floor fires for NO model -- the
-# four smallest land on 2 because their leading significant run genuinely IS 2 --
+# two smallest (BALB/cJ, NOD/ShiLtJ) land on 2 because their leading significant run genuinely IS 2 --
 # so PC2 clears its chance floor for all 13 tuned models and every PC1/PC2
 # scatter is cross-validated. And PC1..PCk are bit-identical regardless of ncomp
 # (mixOmics deflates sequentially), so none of the scatters above changed; what
@@ -959,13 +957,14 @@ message("[repro] significant but dropped by the prefix rule: ",
 # sPLS-DA Tuning Pass  (gated by run_splsda_tuning)
 # =============================================================================
 
-# Searches keepX per component up to K_max on each of the 12 models and writes
-# the results to splsda_tuning_csv. §8 reads that file and never tunes.
+# Searches keepX per component up to K_max on each of the 11 models and writes
+# the results to splsda_tuning_csv. The sPLS-DA models section reads that file
+# and never tunes.
 #
-# Cheap by sPCA standards -- well under two minutes for all 12 -- but gated all
+# Cheap by sPCA standards -- well under two minutes for all 11 -- but gated all
 # the same, so the tuning table only changes when you ask it to.
 #
-# The 12 calls are written out explicitly ON PURPOSE: to re-tune one model,
+# The 11 calls are written out explicitly ON PURPOSE: to re-tune one model,
 # select its call plus the write_splsda_tuning() line at the bottom and run just
 # that selection. update = TRUE replaces only that model's rows.
 #
@@ -987,7 +986,7 @@ if (isTRUE(run_splsda_tuning)) {
     nrepeat = splsda_tune_nrepeat, folds = splsda_tune_folds,
     dist = splsda_tune_dist, measure = splsda_tune_measure, seed = splsda_tune_seed)
 
-  # --- the nine strains, one call each ---------------------------------------
+  # --- the eight strains, one call each --------------------------------------
   splsda_tune_129S1SvImJ <- tune_splsda_model(
     strain_imputed[["129S1/SvImJ"]], "129S1SvImJ", contrast_col = "tx",
     first_pheno_col = 6, obs_id_col = "network_filename",
@@ -1090,7 +1089,7 @@ if (isTRUE(run_splsda_tuning)) {
 # =============================================================================
 
 # Cheap: every fit reads its component count and per-component keepX from the
-# table written by §7. Re-run this section as often as you like.
+# table written by the sPLS-DA tuning pass. Re-run this section as often as you like.
 #
 # This section keeps its own strain loop, deliberately separate from the sPCA
 # loop above. Do not merge them: the two analyses are meant to be runnable
@@ -1164,19 +1163,19 @@ all_mice_kfold$fig_conf_matrix <- all_mice_kfold$fig_conf_matrix +
   ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
 
 #sPLS-DA figures
-print_fixed_panel_size(sPLSDA_all_mice$fig_splsda_scatter, "results/preprint_figures/sPLS-DA_plots/all_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
+print_fixed_panel_size(sPLSDA_all_mice$fig_splsda_scatter, "results/figures/sPLS-DA_plots/all_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
 for (comp in names(sPLSDA_all_mice$figs_splsda_loadings)) {
   print_fixed_panel_size(sPLSDA_all_mice$figs_splsda_loadings[[comp]],
-                         paste0("results/preprint_figures/sPLS-DA_plots/all_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                         paste0("results/figures/sPLS-DA_plots/all_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
                          width = 3, height = sPLSDA_all_mice$splsda_loading_panel_heights[[comp]])
 }
 #sPLS-DA tables
-write.csv(sPLSDA_all_mice$df_splsda_scores, "results/preprint_figures/sPLS-DA_plots/all_mice_sPLS-DA_values.csv")
-write.csv(sPLSDA_all_mice$df_splsda_loadings_selected, "results/preprint_figures/sPLS-DA_plots/all_mice_sPLS-DA_feature_loadings.csv")
+write.csv(sPLSDA_all_mice$df_splsda_scores, "results/figures/sPLS-DA_plots/all_mice_sPLS-DA_values.csv")
+write.csv(sPLSDA_all_mice$df_splsda_loadings_selected, "results/figures/sPLS-DA_plots/all_mice_sPLS-DA_feature_loadings.csv")
 
 #Kfold confusion matrix
-print_fixed_panel_size(all_mice_kfold$fig_conf_matrix, "results/preprint_figures/sPLS-DA_plots/conf_matrix/all_mice_sPLS-DA_conf_matrix.pdf", 3, 3)
-write.csv(all_mice_kfold$performance_summary, "results/preprint_figures/sPLS-DA_plots/conf_matrix/all_mice_sPLS-DA_kfold_summary.csv", row.names = FALSE)
+print_fixed_panel_size(all_mice_kfold$fig_conf_matrix, "results/figures/sPLS-DA_plots/conf_matrix/all_mice_sPLS-DA_conf_matrix.pdf", 3, 3)
+write.csv(all_mice_kfold$performance_summary, "results/figures/sPLS-DA_plots/conf_matrix/all_mice_sPLS-DA_kfold_summary.csv", row.names = FALSE)
 
 
 # --- Per strain --------------------------------------------------------------
@@ -1200,18 +1199,18 @@ for(i in 1:length(unique(strains$strains))){
     ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
 
   #sPLS-DA figures
-  print_fixed_panel_size(sPLSDA_strain_specific$fig_splsda_scatter, paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_tx_sPLS-DA.pdf"), sPLSDA.width, sPLSDA.height)
+  print_fixed_panel_size(sPLSDA_strain_specific$fig_splsda_scatter, paste0("results/figures/sPLS-DA_plots/strain_specific/", clean_strain, "_tx_sPLS-DA.pdf"), sPLSDA.width, sPLSDA.height)
   for (comp in names(sPLSDA_strain_specific$figs_splsda_loadings)) {
     print_fixed_panel_size(sPLSDA_strain_specific$figs_splsda_loadings[[comp]],
-                           paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                           paste0("results/figures/sPLS-DA_plots/strain_specific/", clean_strain, "_tx_sPLS-DA_", comp, "_loadings.pdf"),
                            width = 3, height = sPLSDA_strain_specific$splsda_loading_panel_heights[[comp]])
   }
   #sPLS-DA tables
-  write.csv(sPLSDA_strain_specific$df_splsda_scores, paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_sPLS-DA_values.csv"))
-  write.csv(sPLSDA_strain_specific$df_splsda_loadings_selected,  paste0("results/preprint_figures/sPLS-DA_plots/strain_specific/", clean_strain, "_sPLS-DA_feature_loadings.csv"))
+  write.csv(sPLSDA_strain_specific$df_splsda_scores, paste0("results/figures/sPLS-DA_plots/strain_specific/", clean_strain, "_sPLS-DA_values.csv"))
+  write.csv(sPLSDA_strain_specific$df_splsda_loadings_selected,  paste0("results/figures/sPLS-DA_plots/strain_specific/", clean_strain, "_sPLS-DA_feature_loadings.csv"))
   #Kfold confusion matrix
-  print_fixed_panel_size(strain_specific_kfold$fig_conf_matrix, paste0("results/preprint_figures/sPLS-DA_plots/conf_matrix/", clean_strain,"_sPLS-DA_conf_matrix.pdf"), 3, 3)
-  write.csv(strain_specific_kfold$performance_summary, paste0("results/preprint_figures/sPLS-DA_plots/conf_matrix/", clean_strain,"_sPLS-DA_kfold_summary.csv"), row.names = FALSE)
+  print_fixed_panel_size(strain_specific_kfold$fig_conf_matrix, paste0("results/figures/sPLS-DA_plots/conf_matrix/", clean_strain,"_sPLS-DA_conf_matrix.pdf"), 3, 3)
+  write.csv(strain_specific_kfold$performance_summary, paste0("results/figures/sPLS-DA_plots/conf_matrix/", clean_strain,"_sPLS-DA_kfold_summary.csv"), row.names = FALSE)
 
 }
 
@@ -1232,18 +1231,18 @@ high_activity_kfold$fig_conf_matrix <- high_activity_kfold$fig_conf_matrix +
   ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
 
 #sPLS-DA figures
-print_fixed_panel_size(sPLSDA_high_activity_mice$fig_splsda_scatter, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
+print_fixed_panel_size(sPLSDA_high_activity_mice$fig_splsda_scatter, "results/figures/sPLS-DA_plots/high_activity_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
 for (comp in names(sPLSDA_high_activity_mice$figs_splsda_loadings)) {
   print_fixed_panel_size(sPLSDA_high_activity_mice$figs_splsda_loadings[[comp]],
-                         paste0("results/preprint_figures/sPLS-DA_plots/high_activity_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                         paste0("results/figures/sPLS-DA_plots/high_activity_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
                          width = 3, height = sPLSDA_high_activity_mice$splsda_loading_panel_heights[[comp]])
 }
 #sPLS-DA tables
-write.csv(sPLSDA_high_activity_mice$df_splsda_scores, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_LD_values.csv")
-write.csv(sPLSDA_high_activity_mice$df_splsda_loadings_selected, "results/preprint_figures/sPLS-DA_plots/high_activity_mice_LD_feature_loadings.csv")
+write.csv(sPLSDA_high_activity_mice$df_splsda_scores, "results/figures/sPLS-DA_plots/high_activity_mice_LD_values.csv")
+write.csv(sPLSDA_high_activity_mice$df_splsda_loadings_selected, "results/figures/sPLS-DA_plots/high_activity_mice_LD_feature_loadings.csv")
 #Kfold confusion matrix
-print_fixed_panel_size(high_activity_kfold$fig_conf_matrix, "results/preprint_figures/sPLS-DA_plots/conf_matrix/high_activity_sPLS-DA_conf_matrix.pdf", 3, 3)
-write.csv(high_activity_kfold$performance_summary, "results/preprint_figures/sPLS-DA_plots/conf_matrix/high_activity_sPLS-DA_kfold_summary.csv", row.names = FALSE)
+print_fixed_panel_size(high_activity_kfold$fig_conf_matrix, "results/figures/sPLS-DA_plots/conf_matrix/high_activity_sPLS-DA_conf_matrix.pdf", 3, 3)
+write.csv(high_activity_kfold$performance_summary, "results/figures/sPLS-DA_plots/conf_matrix/high_activity_sPLS-DA_kfold_summary.csv", row.names = FALSE)
 
 
 # --- Low activity strains ----------------------------------------------------
@@ -1262,18 +1261,18 @@ low_activity_kfold$fig_conf_matrix <- low_activity_kfold$fig_conf_matrix +
   ggplot2::scale_y_discrete(limits = rev(dose_order), labels = c("Naive" = "Baseline", "10-50_1/day" = "Withdrawal"))
 
 #sPLSDA figures
-print_fixed_panel_size(sPLSDA_low_activity_mice$fig_splsda_scatter, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
+print_fixed_panel_size(sPLSDA_low_activity_mice$fig_splsda_scatter, "results/figures/sPLS-DA_plots/low_activity_mice_tx_sPLS-DA.pdf", sPLSDA.width, sPLSDA.height)
 for (comp in names(sPLSDA_low_activity_mice$figs_splsda_loadings)) {
   print_fixed_panel_size(sPLSDA_low_activity_mice$figs_splsda_loadings[[comp]],
-                         paste0("results/preprint_figures/sPLS-DA_plots/low_activity_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
+                         paste0("results/figures/sPLS-DA_plots/low_activity_mice_tx_sPLS-DA_", comp, "_loadings.pdf"),
                          width = 3, height = sPLSDA_low_activity_mice$splsda_loading_panel_heights[[comp]])
 }
 #sPLSDA tables
-write.csv(sPLSDA_low_activity_mice$df_splsda_scores, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_LD_values.csv")
-write.csv(sPLSDA_low_activity_mice$df_splsda_loadings_selected, "results/preprint_figures/sPLS-DA_plots/low_activity_mice_LD_feature_loadings.csv")
+write.csv(sPLSDA_low_activity_mice$df_splsda_scores, "results/figures/sPLS-DA_plots/low_activity_mice_LD_values.csv")
+write.csv(sPLSDA_low_activity_mice$df_splsda_loadings_selected, "results/figures/sPLS-DA_plots/low_activity_mice_LD_feature_loadings.csv")
 #Kfold confusion matrix
-print_fixed_panel_size(low_activity_kfold$fig_conf_matrix, "results/preprint_figures/sPLS-DA_plots/conf_matrix/low_activity_sPLS-DA_conf_matrix.pdf", 3, 3)
-write.csv(low_activity_kfold$performance_summary, "results/preprint_figures/sPLS-DA_plots/conf_matrix/low_activity_sPLS-DA_kfold_summary.csv", row.names = FALSE)
+print_fixed_panel_size(low_activity_kfold$fig_conf_matrix, "results/figures/sPLS-DA_plots/conf_matrix/low_activity_sPLS-DA_conf_matrix.pdf", 3, 3)
+write.csv(low_activity_kfold$performance_summary, "results/figures/sPLS-DA_plots/conf_matrix/low_activity_sPLS-DA_kfold_summary.csv", row.names = FALSE)
 
 
 # --- All-mouse sPLS-DA: treatment as shape, strain as colour ------------------
@@ -1291,7 +1290,7 @@ splsda_param_rows[["sPLSDA_all_mice.tx_shape_strain_color"]] <-
 
 #sPLSDA figures
 print_fixed_panel_size(sPLSDA_all_mice.tx_shape_strain_color$fig_splsda_scatter,
-                       "results/preprint_figures/sPLS-DA_plots/all_mice_tx_sPLS-DA_strain_color_tx_shape.pdf", sPLSDA.width, sPLSDA.height)
+                       "results/figures/sPLS-DA_plots/all_mice_tx_sPLS-DA_strain_color_tx_shape.pdf", sPLSDA.width, sPLSDA.height)
 
 
 # --- Final fitted parameters for every sPLS-DA model above -------------------
@@ -1363,7 +1362,7 @@ for (grp in names(removed_per_group)) {
 }
 
 write.csv(na_filter_report,
-          "results/preprint_figures/sPLS-DA_plots/na_filter_report.csv",
+          "results/figures/sPLS-DA_plots/na_filter_report.csv",
           row.names = FALSE)
 
 # Companion long-format report: WHY each feature was removed, and in how many
@@ -1382,7 +1381,7 @@ na_filter_reasons <- do.call(rbind, lapply(names(removed_per_group), function(gr
   dplyr::arrange(group, dplyr::desc(n_cells), phenotype)
 
 write.csv(na_filter_reasons,
-          "results/preprint_figures/sPLS-DA_plots/na_filter_reasons.csv",
+          "results/figures/sPLS-DA_plots/na_filter_reasons.csv",
           row.names = FALSE)
 
 
@@ -1391,26 +1390,26 @@ write.csv(na_filter_reasons,
 # =============================================================================
 
 list.files(
-  path = "results/preprint_figures/sPLS-DA_plots/conf_matrix",
+  path = "results/figures/sPLS-DA_plots/conf_matrix",
   pattern = ".+_sPLS-DA_kfold_summary\\.csv",
   full.names = TRUE
 ) %>%
   read_csv(id = "strain") %>%
   mutate(strain = str_remove(strain, "_sPLS-DA_kfold_summary.csv"),
-         strain = str_remove(strain, "results/preprint_figures/sPLS-DA_plots/conf_matrix/")) |>
+         strain = str_remove(strain, "results/figures/sPLS-DA_plots/conf_matrix/")) |>
   mutate(strain = factor(strain, levels = c(
     "all_mice", "high_activity", "low_activity",
     sort(setdiff(unique(strain), c("all_mice", "high_activity", "low_activity")))
   ))) %>%
   arrange(strain) |>
-  write.csv("results/preprint_figures/sPLS-DA_plots/conf_matrix/compiled_conf_matrix_summary.csv", row.names = FALSE)
+  write.csv("results/figures/sPLS-DA_plots/conf_matrix/compiled_conf_matrix_summary.csv", row.names = FALSE)
 
 
 # =============================================================================
 # Cross-Group Model Performance: Build Performance Matrix
 # =============================================================================
 
-# A 12 x 12 matrix: how well does the model trained on group X classify
+# An 11 x 11 matrix: how well does the model trained on group X classify
 # withdrawal vs baseline in group Y? Every off-diagonal cell TUNES AND FITS its
 # own sparse sPLS-DA on the model group's observations, using the most generous
 # feature set possible:
@@ -1420,21 +1419,21 @@ list.files(
 #
 # Cells fall into four comparison types, specified in CROSS_MODEL_MAP.csv and
 # reproduced exactly by comparison_group() (strain-set containment; asserted
-# 144/144 by src/verify_cross_model.R). The type determines only how the test
+# 121/121 by src/verify_cross_model.R). The type determines only how the test
 # set is made leakage-free -- all four fit sparse tuned models:
 #
-#   1  diagonal (model == test), 12 cells
+#   1  diagonal (model == test), 11 cells
 #      Pre-computed subject-grouped k-fold CV from kfold_splsda(), read from
 #      compiled_conf_matrix_summary.csv. Uses the model group's OWN full feature
 #      set, so the stored tuning row is directly valid.
-#   2  disjoint, 92 cells
+#   2  disjoint, 74 cells
 #      No shared mice; train on the model group, project the test group.
-#   3  model subset test, 20 cells
+#   3  model subset test, 18 cells
 #      The model's own mice sit inside the test set, so they are REMOVED from
 #      the test set before projecting. Consequence for reading the heatmap: such
 #      a tile tests on fewer mice than its column label implies (High x All is
 #      really High tested on Low mice).
-#   4  test subset model, 20 cells
+#   4  test subset model, 18 cells
 #      The test mice sit inside the model group, so k-fold: re-tune and refit
 #      without the held-out test mice, then pool predictions across folds into
 #      one confusion matrix (each observation classified exactly once).
@@ -1451,13 +1450,13 @@ list.files(
 # Each off-diagonal cell also writes a projection figure showing the test group
 # placed in the model's 2-component sPLS-DA space, so every heatmap tile in the
 # section below has a matching panel:
-#   results/preprint_figures/sPLS-DA_plots/cross_model_projections/
+#   results/figures/sPLS-DA_plots/cross_model_projections/
 #     <MODEL>/<TEST>_projected_to_<MODEL>.pdf
 
 # Build a lookup of k-fold CV self-performance metrics, keyed by model name.
 # The compiled CSV is written at the section above, immediately before this section.
 loocv_compiled <- read.csv(
-  "results/preprint_figures/sPLS-DA_plots/conf_matrix/compiled_conf_matrix_summary.csv",
+  "results/figures/sPLS-DA_plots/conf_matrix/compiled_conf_matrix_summary.csv",
   stringsAsFactors = FALSE
 )
 
@@ -1544,7 +1543,7 @@ model_strains <- function(model_name) {
 }
 
 # Which of the four comparison types is this cell? Set containment on strain
-# membership, which reproduces CROSS_MODEL_MAP.csv cell-for-cell (144/144) and
+# membership, which reproduces CROSS_MODEL_MAP.csv cell-for-cell (121/121) and
 # replaces the old is_exception1() name-matching switch.
 #
 #   1 = diagonal            model == test
@@ -1849,7 +1848,7 @@ fit_pair_model <- function(model_name, test_name, group) {
 #
 # THE FIGURE IS NOT DRAWN FROM THE FOLDS. Each fold re-tunes and re-fits on its
 # own training rows, so the k fold models differ in z-scoring, feature selection
-# and keepX (one cell here spans keepX 10/10/10/10 to 25/50/50/10/400) -- their
+# and keepX (one cell here spans keepX 8/8 to 16/16/32/8/32) -- their
 # latent spaces differ by scale and rotation, not merely by the arbitrary sign of
 # a PLS component. Overlaying them in one panel, however carefully sign-aligned,
 # draws a picture of no single model, against centroids that are an average of
@@ -1857,7 +1856,7 @@ fit_pair_model <- function(model_name, test_name, group) {
 #
 # So the figure uses the reference fit alone: one space, its own real centroids.
 # A group-4 test set is a strict row-subset of the model group -- verified across
-# all 20 group-4 cells, matched on network_filename with identical imputed values
+# all 18 group-4 cells, matched on network_filename with identical imputed values
 # -- so its mice already sit in the reference fit's training variates and are
 # read off directly rather than re-projected.
 #
@@ -1958,10 +1957,10 @@ fit_pair_model_kfold <- function(model_name, test_name, group,
 }
 
 # Root for the cross-model projection figures, one subdirectory per model group.
-projection_dir <- "results/preprint_figures/sPLS-DA_plots/cross_model_projections"
+projection_dir <- "results/figures/sPLS-DA_plots/cross_model_projections"
 
 cross_model_performance_csv <-
-  "results/preprint_figures/sPLS-DA_plots/conf_matrix/cross_group_model_performance.csv"
+  "results/figures/sPLS-DA_plots/conf_matrix/cross_group_model_performance.csv"
 
 # Every plotted coordinate, written by the gated pass and read back by the render
 # section below. Same reason the performance CSV exists: the figures must be
@@ -2002,9 +2001,9 @@ projection_rows <- function(model_name, test_name, group, fig, n_feat) {
         layer_rows(fig$centroids,    "centroid"))
 }
 
-# The matrix is gated because it now tunes every cell: 282 tune.splsda() runs
-# (92 group-2 + 20 group-3 + 150 group-4 fold tunes + 20 group-4 reference-fit
-# tunes), measured at 55 minutes. Set TRUE to rebuild it; the heatmap and
+# The matrix is gated because it now tunes every cell: 254 tune.splsda() runs
+# (74 group-2 + 18 group-3 + 144 group-4 fold tunes + 18 group-4 reference-fit
+# tunes); ~55 minutes when it was 282 runs. Set TRUE to rebuild it; the heatmap and
 # projection sections below both read their CSVs from disk either way, so all
 # figures re-render without re-running this.
 if (isTRUE(run_cross_model_validation)) {
@@ -2102,7 +2101,7 @@ write.csv(do.call(rbind, cross_model_projection_scores),
 # the ~55-minute matrix. Two outputs per model:
 #
 #   <MODEL>/<TEST>_projected_to_<MODEL>.pdf   one cell, panel locked to 2 x 2 in
-#   <MODEL>/_grid_<MODEL>.pdf                 that model's 11 test sets at once
+#   <MODEL>/_grid_<MODEL>.pdf                 that model's 10 test sets at once
 #
 # Both come from the SAME plot_cross_model_projection() call, so a panel cannot
 # look one way alone and another way in the grid.
@@ -2132,7 +2131,7 @@ write.csv(do.call(rbind, cross_model_projection_scores),
 # EITHER plotted component.
 #
 # Each panel is its own latent space: a cell is fitted on the features BOTH its
-# groups support, so the eleven panels in one grid have eleven different feature
+# groups support, so the ten panels in one grid have ten different feature
 # sets and their axes are not comparable across panels. Compare a point to the
 # cloud it sits in, never to a point in the panel beside it.
 
@@ -2157,11 +2156,11 @@ projection_cell_height_2d <- 3.5
 projection_cell_width_1d  <- 5
 projection_cell_height_1d <- 1.5
 
-# Grid panel WIDTH is necessarily UNIFORM across a model's 11 test sets --
+# Grid panel WIDTH is necessarily UNIFORM across a model's 10 test sets --
 # print_fixed_panel_size_grid() binds every panel into one shared row/column
 # structure, and gtable's cross-row column reconciliation means a column that
 # ever holds a wider panel stretches that column in every row, so a mixed
-# model (e.g. Low, CAST/EiJ) cannot give its 1-D and 2-D cells the standalone
+# model (e.g. Low, 129S1/SvImJ) cannot give its 1-D and 2-D cells the standalone
 # PDFs' separate widths. One compromise width, bumped up from 1.6 for the
 # same overlap reason as the standalone sizes above.
 #
@@ -2249,7 +2248,7 @@ render_projection_model <- function(tbl, model_name,
     }
   }
 
-  # Leading underscore so the grid sorts above the 11 cells in the same folder.
+  # Leading underscore so the grid sorts above the 10 cells in the same folder.
   # Panel width is uniform (see the constants above), but height can and does
   # differ by geometry -- reorder 2-D panels first, 1-D panels last, so each
   # geometry lands in rows of its own instead of a mixed row being forced to
@@ -2393,41 +2392,41 @@ plot.f1_vals   <- plot_cross_group_heatmap(cross_group_model_performance, "f1", 
 heatmap.width <- 5.9
 heatmap.height <- 5
 #F1
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_F1_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_F1_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.f1, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_F1_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_F1_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.f1_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()
 
 #Accuracy
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_acc_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_acc_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.acc, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_acc_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_acc_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.acc_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()
 
 #Sensitivity
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_sens_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_sens_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.sens, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_sens_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_sens_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.sens_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()
 
 #Specificity
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_speficificity_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_speficificity_heatmap.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.spec, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()
-pdf("results/preprint_figures/sPLS-DA_plots/conf_matrix/model_speficificity_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
+pdf("results/figures/sPLS-DA_plots/conf_matrix/model_speficificity_heatmap_vals.pdf", width = heatmap.width, height = heatmap.height, bg = "transparent")
 draw(plot.spec_vals, heatmap_legend_side = "right", padding = unit(c(2, 2, 2, 2), "mm"),
      background = "transparent")
 dev.off()

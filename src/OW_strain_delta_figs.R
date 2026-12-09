@@ -2,10 +2,11 @@
 # Generates strain-level delta phenotype figures for the opioid withdrawal preprint.
 #
 # Workflow:
-#   1. Survey plots  — identify the top 100 most variable / most consistent features
-#                      across strains (large facet PDFs used for feature selection)
-#   2. Publication figures — fixed-panel PDFs for the 6 features selected for the paper
-#   3. Statistics   — Kruskal-Wallis tests confirming strain effects on each measure
+#   1. Survey plots — top 100 features by cross-strain range / directional consistency
+#   2. Publication figures — fixed-panel Δ PDFs (with and without jitter) for 6 features
+#   3. Statistics — per-feature strain effect (ANOVA or Kruskal-Wallis)
+#   4. Heritability — H² of the 6 Δ phenotypes (table + figure)
+#   5. Baseline locomotion figure
 
 
 # =============================================================================
@@ -26,8 +27,9 @@ source("src/utils.R")
 # =============================================================================
 
 # Delta scores: per-mouse change from baseline (withdrawal - naive), already
-# imputed and completed across all timepoints.
+# imputed and completed across both sessions.
 data.nextflow_delta <- read.csv("results/all_mouse_imputed_completed_deltas.csv")
+# Per-session imputed data, observed sessions only.
 data.nextflow <- read.csv("results/all_mice_imputed.csv")
 
 # =============================================================================
@@ -50,7 +52,7 @@ strain_avg_deltas <- cbind(data.nextflow_delta[2], scale(data.nextflow_delta[-c(
   rownames_to_column(var = "feature") %>%
   slice_max(V1, n = 100)
 
-# Facet survey — one panel per feature, 20 columns wide. Exported as a tall PDF
+# Facet survey — one panel per feature, 20 rows (5 columns). Exported as a tall PDF
 # for visual inspection and feature selection.
 p2 <- data.nextflow_delta %>%
   dplyr::select(strain, strain_avg_deltas$feature) %>%
@@ -70,17 +72,17 @@ p2 <- data.nextflow_delta %>%
     theme_strain_deltas() +
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
 
-pdf("results/preprint_figures/strain_deltas/strain_pheno_max_var_survey_facet.pdf",
+pdf("results/figures/strain_deltas/strain_pheno_max_var_survey_facet.pdf",
     width = 20, height = 70, bg = "transparent")
 print(p2)
 dev.off()
 
 
 # =============================================================================
-# Survey Plot 2: Top 100 Features by Directional Consistency Across Strains
+# Survey Plot 2: Top 100 Features by Directional Consistency Across Mice
 # =============================================================================
 
-# Retain features where >70% of strains change in the same direction after
+# Retain features where >70% of mice change in the same direction after
 # withdrawal, then rank by signal-to-noise ratio. This captures phenotypes that
 # are reliably altered even if the magnitude differs across strains.
 high_consistency_wd_features <- select_consistent_features(data.nextflow_delta) %>%
@@ -110,7 +112,7 @@ p2 <- data.nextflow_delta %>%
     theme_strain_deltas() +
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
 
-pdf("results/preprint_figures/strain_deltas/strain_pheno_consistent_pheno_survey_facet.pdf",
+pdf("results/figures/strain_deltas/strain_pheno_consistent_pheno_survey_facet.pdf",
     width = 20, height = 70, bg = "transparent")
 print(p2)
 dev.off()
@@ -145,7 +147,7 @@ plot_delta <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
 
   print_fixed_panel_size(p1,
-                         paste0("results/preprint_figures/strain_deltas/", yaxis, ".pdf"),
+                         paste0("results/figures/strain_deltas/", yaxis, ".pdf"),
                          width = width, height = height)
 }
 
@@ -195,7 +197,7 @@ plot_delta_nojitter <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", 
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
 
   print_fixed_panel_size(p1,
-                         paste0("results/preprint_figures/strain_deltas/", yaxis, "_nojitter.pdf"),
+                         paste0("results/figures/strain_deltas/", yaxis, "_nojitter.pdf"),
                          width = width, height = height)
 }
 
@@ -247,9 +249,7 @@ rearing_stats <- delta_stats(data.nextflow_delta$bin_sum_30_rearing_supported_bo
 
 
 # Phenotype label paired with its own test object, so the row label and the
-# statistics on that row cannot drift apart. (They previously did: the label
-# order ran ... sap, rearing, wall_facing while every statistic column ran
-# ... sap, wallfacing, rearing, which swapped the last two rows' labels.)
+# statistics on that row cannot drift apart.
 kw_results <- list(
   bin_sum_30_jumping_bout_behavior            = jumping_stats,
   bin_sum_30_freezing_time_secs               = freezing_stats,
@@ -261,10 +261,7 @@ kw_results <- list(
 
 pull_stat <- function(f, type) vapply(kw_results, f, type, USE.NAMES = FALSE)
 
-# Named delta_stats_table, not delta_stats: the latter is the test function above,
-# and rebinding it here would destroy it — re-running the six calls at lines 241-246
-# on their own would then fail with "could not find function". Matches the
-# delta_stats_headers / delta_stats_formats naming of its siblings below.
+# Not named delta_stats: that would overwrite the test function above.
 delta_stats_table <- data.frame(
   `Phenotype`          = names(kw_results),
   `Shapiro-Wilk p-val` = pull_stat(function(s) s[[1]][["p.value"]], numeric(1)),
@@ -274,7 +271,7 @@ delta_stats_table <- data.frame(
   `Effect of Strain`   = pull_stat(function(s) s[[2]][["p.value"]], numeric(1))
 )
 
-write_csv(delta_stats_table, "results/preprint_figures/tables/delta_phenotype_stats.csv")
+write_csv(delta_stats_table, "results/figures/tables/delta_phenotype_stats.csv")
 
 # --- Same table as copy-paste ready LaTeX (utils.R §10) ---
 
@@ -302,7 +299,7 @@ delta_stats_formats <- list(
 
 # resizebox because the phenotype names make this table wider than the text block.
 write_latex_table(delta_stats_table,
-                  "results/preprint_figures/tables/delta_phenotype_stats.txt",
+                  "results/figures/tables/delta_phenotype_stats.txt",
                   caption       = "Significance testing for effect of strain in individual phenotypes",
                   label         = "tab:pvals",
                   header_labels = delta_stats_headers,
@@ -320,9 +317,9 @@ write_latex_table(delta_stats_table,
 # genetic variance (V_G) and within-strain variance estimates everything else
 # (V_E). H² = V_G / (V_G + V_E). All 8 strains are used.
 #
-#Only 34 of 115 mice were recorded at both baseline and
+# Only 34 of 115 mice were recorded at both baseline and
 # withdrawal, and AKR/J, BALB/cJ and C57BL/6J have no paired mice at all
-# (results/preprint_figures/treatment_summary.csv). The completed delta file
+# (results/figures/tables/treatment_summary.csv). The completed delta file
 # fills each missing session with the strain x tx median
 # (complete_and_impute(), OW_imputation_sPCA_LDA.R). For those mice the delta
 # carries the variance of one session instead of two.
@@ -331,8 +328,7 @@ write_latex_table(delta_stats_table,
 #      all_mice_imputed.csv, which contains only sessions that were actually
 #      recorded. The strain random slope on withdrawal gives V_G(Δ), and the
 #      within-mouse residual gives V_E(Δ). See fit_h2_delta_mixed() in utils.R
-#      §11 for the model and the derivation of V_E(Δ) = 2σ²_residual. In the
-#      same simulation it recovered true H² = 0.20 / 0.50 as 0.18 / 0.48.
+#      §11 for the model and the derivation of V_E(Δ) = 2σ²_residual.
 #   B. ICC (intraclass correlation coefficient) on the completed deltas. These
 #      are the values plotted in the figure. Biased upward, as above.
 #
@@ -402,7 +398,7 @@ h2_table <- map_dfr(h2_phenotypes, function(p) {
 }) %>%
   relocate(Estimator, .after = Phenotype)
 
-write_csv(h2_table, "results/preprint_figures/tables/delta_phenotype_heritability.csv")
+write_csv(h2_table, "results/figures/tables/delta_phenotype_heritability.csv")
 
 # --- Same table as copy-paste ready LaTeX (utils.R §10) ---
 
@@ -426,7 +422,7 @@ h2_latex <- h2_table %>%
   )
 
 write_latex_table(h2_latex,
-                  "results/preprint_figures/tables/delta_phenotype_heritability.txt",
+                  "results/figures/tables/delta_phenotype_heritability.txt",
                   caption = paste(
                     "Broad-sense heritability ($H^2$) of withdrawal $\\Delta$ phenotypes.",
                     "The linear mixed model (LMM) is fitted to observed sessions only and is the primary estimate.",
@@ -520,26 +516,18 @@ h2_plot <- h2_fig_data %>%
 # Same panel size as the plot_delta() panels (1.25 x 2.5 in), so it lines up
 # with them in the figure layout.
 print_fixed_panel_size(h2_plot,
-                       "results/preprint_figures/strain_deltas/delta_heritability.pdf",
+                       "results/figures/strain_deltas/delta_heritability.pdf",
                        width = 1.25, height = 2.5)
 
 
 
 # =============================================================================
-# Publication Figures: Individual Feature Plots
+# Baseline Figure: Raw Naive Locomotion
 # =============================================================================
 
-# plot_delta() builds a single-feature summary bar plot with jittered individual
-# points and saves it as a fixed-panel PDF. Panel dimensions are kept constant
-# across all figures so they align in the manuscript layout.
-#
-# Arguments:
-#   df        — data frame containing the feature and a "strain" column
-#   yaxis     — column name of the feature to plot (also used as the output filename)
-#   yaxis_lab — display label for the y-axis (supports bquote expressions)
-#   x_axis    — grouping variable for the x-axis; defaults to "strain"
-#   width     — panel width in inches (default 1.25)
-#   height    — panel height in inches (default 2.5)
+# plot_baseline() — like plot_delta() but plots raw values (no Δ in the label),
+# saves as <yaxis>_baseline_behavior.pdf, and fixes panel width at 0.75 in
+# (the width argument is ignored).
 plot_baseline <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width = 1.25, height = 2.5) {
   p1 <- df %>%
     ggplot(aes(x = .data[[x_axis]], y = .data[[yaxis]],
@@ -556,7 +544,7 @@ plot_baseline <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width 
     theme(strip.text = element_text(size = rel(1.3), face = "bold"))
   
   print_fixed_panel_size(p1,
-                         paste0("results/preprint_figures/strain_deltas/", yaxis, "_baseline_behavior.pdf"),
+                         paste0("results/figures/strain_deltas/", yaxis, "_baseline_behavior.pdf"),
                          width = .75, height = height)
 }
 
@@ -564,7 +552,7 @@ plot_baseline <- function(df, yaxis, yaxis_lab = NULL, x_axis = "strain", width 
 data.nextflow.loco <- data.nextflow %>%
   mutate(bin_sum_30_locomotion_distance_cm_threshold = bin_sum_30_locomotion_distance_cm_threshold / 100)
 
-# --- Generate one PDF per selected phenotype ---
+# --- Baseline locomotion only ---
 
 #locomotion
 plot_baseline(data.nextflow.loco |> filter(tx == "Naive"), "bin_sum_30_locomotion_distance_cm_threshold", "Baseline\nLocomotion (m)")
